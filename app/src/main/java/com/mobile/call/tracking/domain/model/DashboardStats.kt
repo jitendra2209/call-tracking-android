@@ -12,6 +12,14 @@ data class DateRangeFilter(
 
     fun contains(date: LocalDate): Boolean =
         !date.isBefore(startDate) && !date.isAfter(endDate)
+
+    fun containsTimestamp(
+        timestampMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Boolean {
+        val date = Instant.ofEpochMilli(timestampMillis).atZone(zoneId).toLocalDate()
+        return contains(date)
+    }
 }
 
 /**
@@ -45,8 +53,7 @@ object DashboardStatsCalculator {
             calls
         } else {
             calls.filter { call ->
-                val callDate = Instant.ofEpochMilli(call.callTimestamp).atZone(zoneId).toLocalDate()
-                dateRange.contains(callDate)
+                dateRange.containsTimestamp(call.callTimestamp, zoneId)
             }
         }
 

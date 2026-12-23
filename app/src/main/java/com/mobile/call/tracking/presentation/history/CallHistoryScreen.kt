@@ -34,6 +34,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
@@ -43,7 +46,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mobile.call.tracking.domain.model.CallLog
 import com.mobile.call.tracking.domain.model.CallStatus
 import com.mobile.call.tracking.domain.model.CallType
+import com.mobile.call.tracking.domain.model.DateRangeFilter
 import com.mobile.call.tracking.presentation.components.CallRecordCard
+import com.mobile.call.tracking.presentation.components.DateRangeFilterPill
+import com.mobile.call.tracking.presentation.components.DateRangePickerModal
 import com.mobile.call.tracking.ui.theme.CallTrackingTheme
 
 @Composable
@@ -58,6 +64,7 @@ fun CallHistoryScreen(
         uiState = uiState,
         onSearchQueryChanged = viewModel::onSearchQueryChanged,
         onFilterSelected = viewModel::onFilterSelected,
+        onDateRangeSelected = viewModel::setDateRangeFilter,
         onRefresh = viewModel::refresh,
         onCallClick = onCallClick,
         modifier = modifier
@@ -70,10 +77,24 @@ fun CallHistoryContent(
     uiState: CallHistoryUiState,
     onSearchQueryChanged: (String) -> Unit,
     onFilterSelected: (CallHistoryFilter) -> Unit,
+    onDateRangeSelected: (DateRangeFilter?) -> Unit,
     onRefresh: () -> Unit,
     onCallClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    if (showDatePicker) {
+        DateRangePickerModal(
+            initialRange = uiState.selectedDateRange,
+            onConfirm = { range ->
+                showDatePicker = false
+                onDateRangeSelected(range)
+            },
+            onDismiss = { showDatePicker = false }
+        )
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -86,6 +107,12 @@ fun CallHistoryContent(
                     )
                 },
                 actions = {
+                    DateRangeFilterPill(
+                        selectedRange = uiState.selectedDateRange,
+                        onClick = { showDatePicker = true },
+                        onClear = { onDateRangeSelected(null) },
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
                     IconButton(
                         onClick = onRefresh,
                         enabled = !uiState.isRefreshing
@@ -172,7 +199,8 @@ fun CallHistoryContent(
 
                     uiState.calls.isEmpty() -> {
                         val isFiltered = uiState.searchQuery.isNotBlank() ||
-                            uiState.selectedFilter != CallHistoryFilter.ALL
+                            uiState.selectedFilter != CallHistoryFilter.ALL ||
+                            uiState.selectedDateRange != null
                         HistoryStateCard(
                             title = if (isFiltered) "No Matching Calls" else "No Call History Yet",
                             message = when {
@@ -286,6 +314,7 @@ private fun CallHistoryPreview() {
             ),
             onSearchQueryChanged = {},
             onFilterSelected = {},
+            onDateRangeSelected = {},
             onRefresh = {},
             onCallClick = {}
         )

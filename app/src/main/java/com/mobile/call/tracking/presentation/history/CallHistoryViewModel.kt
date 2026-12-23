@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mobile.call.tracking.domain.model.CallLog
 import com.mobile.call.tracking.domain.model.CallType
+import com.mobile.call.tracking.domain.model.DateRangeFilter
 import com.mobile.call.tracking.domain.repository.CallLogRepository
 import com.mobile.call.tracking.tracking.CallTrackingManager
 import com.mobile.call.tracking.tracking.TrackingStatus
@@ -40,6 +41,7 @@ data class CallHistoryUiState(
     val calls: List<CallLog> = emptyList(),
     val searchQuery: String = "",
     val selectedFilter: CallHistoryFilter = CallHistoryFilter.ALL,
+    val selectedDateRange: DateRangeFilter? = null,
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val hasCallLogPermission: Boolean = false,
@@ -55,14 +57,22 @@ class CallHistoryViewModel @Inject constructor(
 
     private val searchQuery = MutableStateFlow("")
     private val selectedFilter = MutableStateFlow(CallHistoryFilter.ALL)
+    private val selectedDateRange = MutableStateFlow<DateRangeFilter?>(null)
 
-    private val callsStream = combine(searchQuery, selectedFilter) { query, filter ->
-        query to filter
-    }.flatMapLatest { (query, filter) ->
+    private val callsStream = combine(
+        searchQuery,
+        selectedFilter,
+        selectedDateRange
+    ) { query, filter, dateRange ->
+        Triple(query, filter, dateRange)
+    }.flatMapLatest { (query, filter, dateRange) ->
         callLogRepository.searchCalls(query)
             .map<List<CallLog>, CallsLoadResult> { list ->
                 val filtered = list
-                    .filter { filter.matches(it.callType) }
+                    .filter { call ->
+                        filter.matches(call.callType) &&
+                            (dateRange == null || dateRange.containsTimestamp(call.callTimestamp))
+                    }
                     .sortedByDescending { it.callTimestamp }
                 CallsLoadResult.Success(filtered)
             }
@@ -75,13 +85,15 @@ class CallHistoryViewModel @Inject constructor(
         callsStream,
         searchQuery,
         selectedFilter,
+        selectedDateRange,
         callTrackingManager.trackingStatus
-    ) { loadResult, query, filter, tracking: TrackingStatus ->
+    ) { loadResult, query, filter, dateRange, tracking: TrackingStatus ->
         when (loadResult) {
             is CallsLoadResult.Success -> CallHistoryUiState(
                 calls = loadResult.calls,
                 searchQuery = query,
                 selectedFilter = filter,
+                selectedDateRange = dateRange,
                 isLoading = false,
                 isRefreshing = tracking.isReconciling,
                 hasCallLogPermission = tracking.hasCallLogPermission,
@@ -92,6 +104,7 @@ class CallHistoryViewModel @Inject constructor(
                 calls = emptyList(),
                 searchQuery = query,
                 selectedFilter = filter,
+                selectedDateRange = dateRange,
                 isLoading = false,
                 isRefreshing = tracking.isReconciling,
                 hasCallLogPermission = tracking.hasCallLogPermission,
@@ -110,6 +123,10 @@ class CallHistoryViewModel @Inject constructor(
 
     fun onFilterSelected(filter: CallHistoryFilter) {
         selectedFilter.value = filter
+    }
+
+    fun setDateRangeFilter(dateRange: DateRangeFilter?) {
+        selectedDateRange.value = dateRange
     }
 
     fun refresh() {

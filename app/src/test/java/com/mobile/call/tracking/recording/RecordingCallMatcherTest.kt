@@ -164,6 +164,62 @@ class RecordingCallMatcherTest {
         )
     }
 
+    @Test
+    fun matchesMultipleSequentialCallsForSameCallerToDistinctRecordings() {
+        val calls = listOf(
+            sampleCall("evt-1", "+919876543210", "Alex", CallType.INCOMING, 1_000_000L, 30L),
+            sampleCall("evt-2", "+919876543210", "Alex", CallType.OUTGOING, 1_060_000L, 45L),
+            sampleCall("evt-3", "+919876543210", "Alex", CallType.INCOMING, 1_140_000L, 30L)
+        )
+
+        val match1 = RecordingCallMatcher.findMatchingCallEventId(
+            recordingTimestampMillis = 1_031_000L,
+            recordingDurationSeconds = 30L,
+            displayName = "Call recording +91 98765 43210.m4a",
+            calls = calls
+        )
+        val match2 = RecordingCallMatcher.findMatchingCallEventId(
+            recordingTimestampMillis = 1_106_000L,
+            recordingDurationSeconds = 45L,
+            displayName = "Call recording +91 98765 43210.m4a",
+            calls = calls
+        )
+        val match3 = RecordingCallMatcher.findMatchingCallEventId(
+            recordingTimestampMillis = 1_171_000L,
+            recordingDurationSeconds = 30L,
+            displayName = "Call recording +91 98765 43210.m4a",
+            calls = calls
+        )
+
+        assertEquals("evt-1", match1)
+        assertEquals("evt-2", match2)
+        assertEquals("evt-3", match3)
+    }
+
+    @Test
+    fun matchesSequentialCallsWithIdenticalDurationAndGenericFilenames() {
+        val calls = listOf(
+            sampleCall("evt-1", "+919876543210", "Alex", CallType.OUTGOING, 1_000_000L, 25L),
+            sampleCall("evt-2", "+919876543210", "Alex", CallType.INCOMING, 1_050_000L, 25L)
+        )
+
+        val match1 = RecordingCallMatcher.findMatchingCallEventId(
+            recordingTimestampMillis = 1_026_000L,
+            recordingDurationSeconds = 25L,
+            displayName = "recording_001.m4a",
+            calls = calls
+        )
+        val match2 = RecordingCallMatcher.findMatchingCallEventId(
+            recordingTimestampMillis = 1_076_000L,
+            recordingDurationSeconds = 25L,
+            displayName = "recording_002.m4a",
+            calls = calls
+        )
+
+        assertEquals("evt-1", match1)
+        assertEquals("evt-2", match2)
+    }
+
     private fun sampleCall(
         eventId: String,
         phone: String,

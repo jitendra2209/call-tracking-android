@@ -143,6 +143,13 @@ class RecordingDiscoveryManager @Inject constructor(
                 val candidates = collectCandidates(canQueryMediaStore, authorizedTreeUri)
 
                 val existingCalls: List<CallLog> = callLogRepository.getAllCalls()
+                val availableCalls = existingCalls.filter { call ->
+                    (call.callType == CallType.INCOMING || call.callType == CallType.OUTGOING) &&
+                        call.durationSeconds > 0L &&
+                        call.recordingStatus == RecordingStatus.NONE &&
+                        recordingRepository.getRecordingsForCall(call.eventId).isEmpty()
+                }.toMutableList()
+
                 var matchedCount = 0
                 var unassignedCount = 0
                 var duplicateCount = 0
@@ -153,9 +160,15 @@ class RecordingDiscoveryManager @Inject constructor(
                         continue
                     }
 
-                    val imported = importCandidate(candidate, existingCalls)
+                    val imported = importCandidate(candidate, availableCalls)
                     if (imported != null) {
-                        if (imported.callEventId != null) matchedCount++ else unassignedCount++
+                        val matchedId = imported.callEventId
+                        if (matchedId != null) {
+                            availableCalls.removeAll { it.eventId == matchedId }
+                            matchedCount++
+                        } else {
+                            unassignedCount++
+                        }
                     }
                 }
 
@@ -204,7 +217,14 @@ class RecordingDiscoveryManager @Inject constructor(
                 val recentWindowStart = now - AUTO_IMPORT_LOOKBACK_MS
                 val allCalls = callLogRepository.getAllCalls()
                 val recentCalls = allCalls.filter { it.callTimestamp >= recentWindowStart }
-                if (recentCalls.isEmpty()) {
+                val eligibleCalls = recentCalls.filter { call ->
+                    (call.callType == CallType.INCOMING || call.callType == CallType.OUTGOING) &&
+                        call.durationSeconds > 0L &&
+                        call.recordingStatus == RecordingStatus.NONE &&
+                        recordingRepository.getRecordingsForCall(call.eventId).isEmpty()
+                }.toMutableList()
+
+                if (eligibleCalls.isEmpty()) {
                     return@withContext RecordingDiscoveryResult.Success(0, 0, 0, 0, now)
                 }
 
@@ -217,12 +237,14 @@ class RecordingDiscoveryManager @Inject constructor(
                 var duplicateCount = 0
 
                 for (candidate in candidates) {
+                    if (eligibleCalls.isEmpty()) break
                     if (recordingRepository.existsBySourceIdentifier(candidate.sourceIdentifier)) {
                         duplicateCount++
                         continue
                     }
-                    val imported = importStrictlyMatchedCandidate(candidate, recentCalls)
+                    val imported = importStrictlyMatchedCandidate(candidate, eligibleCalls)
                     if (imported != null) {
+                        eligibleCalls.removeAll { it.eventId == imported.callEventId }
                         matchedCount++
                     }
                 }
