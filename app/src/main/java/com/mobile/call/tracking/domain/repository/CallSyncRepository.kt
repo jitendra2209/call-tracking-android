@@ -23,8 +23,8 @@ data class SyncBatchResult(
 )
 
 /**
- * Coordinates independent metadata and Base64 recording synchronization
- * with the backend webhook while keeping Room as the source of truth.
+ * Coordinates multipart audio recording uploads and call metadata webhook
+ * synchronization while keeping Room as the source of truth.
  */
 interface CallSyncRepository {
 

@@ -490,7 +490,7 @@ private fun SyncDetailsCard(
                         isError = rec.recordingSyncStatus == SyncStatus.FAILED
                     )
                     rec.recordingFileName?.let { fileName ->
-                        DetailRow("Webhook Filename", fileName)
+                        DetailRow("Reference Name", fileName)
                     }
                     rec.recordingSyncError?.let { error ->
                         Text(

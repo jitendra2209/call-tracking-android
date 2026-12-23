@@ -28,7 +28,12 @@ object RecordingFileNaming {
             "audio/mpeg", "audio/mp3" -> "mp3"
             "audio/aac" -> "aac"
             "audio/amr" -> "amr"
+            "audio/amr-wb" -> "awb"
             "audio/ogg" -> "ogg"
+            "audio/opus" -> "opus"
+            "audio/3gpp" -> "3gp"
+            "audio/flac" -> "flac"
+            "audio/webm" -> "webm"
             else -> {
                 val pathExt = filePath?.substringAfterLast('.', "")
                     ?.trim()

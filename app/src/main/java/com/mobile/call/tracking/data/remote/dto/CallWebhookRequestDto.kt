@@ -40,8 +40,8 @@ data class CallWebhookRequestDto(
     @SerializedName("recording_available")
     val recordingAvailable: Boolean,
 
-    @SerializedName("recording")
-    val recording: WebhookRecordingDto?,
+    @SerializedName("ref_name")
+    val refName: String?,
 
     @SerializedName("device_platform")
     val devicePlatform: String = "Android",
@@ -56,17 +56,6 @@ data class CallWebhookRequestDto(
     val locationName: String?
 )
 
-data class WebhookRecordingDto(
-    @SerializedName("file_name")
-    val fileName: String,
-
-    @SerializedName("mime_type")
-    val mimeType: String,
-
-    @SerializedName("file_data")
-    val fileData: String
-)
-
 object WebhookRequestMapper {
 
     private val DATE_FORMATTER: DateTimeFormatter =
@@ -76,11 +65,12 @@ object WebhookRequestMapper {
 
     fun toDto(
         call: CallLog,
-        recording: WebhookRecordingDto? = null,
+        refName: String? = null,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): CallWebhookRequestDto {
         val zoned = Instant.ofEpochMilli(call.callTimestamp.coerceAtLeast(0L)).atZone(zoneId)
-        val hasRecording = recording != null || call.recordingAvailable
+        val normalizedRefName = refName?.trim()?.takeIf { it.isNotEmpty() }
+        val hasRecording = normalizedRefName != null || call.recordingAvailable
         return CallWebhookRequestDto(
             event = "call_completed",
             eventId = call.eventId,
@@ -92,7 +82,7 @@ object WebhookRequestMapper {
             callTime = zoned.format(TIME_FORMATTER),
             durationSeconds = call.durationSeconds.coerceAtLeast(0L),
             recordingAvailable = hasRecording,
-            recording = recording,
+            refName = normalizedRefName,
             devicePlatform = "Android",
             latitude = call.latitude,
             longitude = call.longitude,

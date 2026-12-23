@@ -9,8 +9,6 @@ import com.mobile.call.tracking.data.local.dao.CallLogDao
 import com.mobile.call.tracking.data.local.dao.RecordingDao
 import com.mobile.call.tracking.data.local.mapper.toDomain
 import com.mobile.call.tracking.data.remote.api.CallWebhookApi
-import com.mobile.call.tracking.data.remote.dto.CallWebhookResponseDto
-import com.mobile.call.tracking.data.remote.dto.WebhookRecordingDto
 import com.mobile.call.tracking.data.remote.dto.WebhookRequestMapper
 import com.mobile.call.tracking.domain.model.CallLog
 import com.mobile.call.tracking.domain.model.Recording
@@ -20,9 +18,9 @@ import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.domain.repository.CallSyncRepository
 import com.mobile.call.tracking.domain.repository.SyncBatchResult
 import com.mobile.call.tracking.domain.repository.SyncExecutionState
-import com.mobile.call.tracking.recording.RecordingEncodeResult
 import com.mobile.call.tracking.recording.RecordingFileNaming
-import com.mobile.call.tracking.recording.RecordingPayloadEncoder
+import com.mobile.call.tracking.recording.RecordingUploadValidationResult
+import com.mobile.call.tracking.recording.RecordingUploadValidator
 import com.mobile.call.tracking.tracking.WebhookSyncRecorder
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
@@ -34,7 +32,11 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import retrofit2.Response
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -45,7 +47,7 @@ class CallSyncRepositoryImpl @Inject constructor(
     private val recordingDao: RecordingDao,
     private val appSettingsRepository: AppSettingsRepository,
     private val webhookApi: CallWebhookApi,
-    private val payloadEncoder: RecordingPayloadEncoder,
+    private val uploadValidator: RecordingUploadValidator,
     private val webhookSyncRecorder: WebhookSyncRecorder,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : CallSyncRepository {
@@ -127,22 +129,11 @@ class CallSyncRepositoryImpl @Inject constructor(
         var skippedConsent = 0
         var retryableFailures = 0
 
-        // Phase 1: Sync pending call metadata independently
-        for (call in pendingCalls) {
-            val outcome = syncCallMetadataOnly(call)
-            if (outcome.succeeded) {
-                metadataSynced++
-            } else {
-                metadataFailed++
-                if (outcome.isRetryable) retryableFailures++
-            }
-            processed++
-            _syncExecutionState.value = _syncExecutionState.value.copy(
-                processedItems = processed
-            )
-        }
+        val pendingCallEventIds = pendingCalls.mapTo(HashSet(pendingCalls.size)) { it.eventId }
+        val uploadedRefNamesByCall = mutableMapOf<String, String>()
 
-        // Phase 2: Sync pending audio recordings independently (only with explicit consent)
+        // Phase 1: Upload pending audio files via multipart API (only with explicit consent)
+        // so that the resulting ref_name can be sent with the call webhook in Phase 2.
         if (!uploadRecordings) {
             skippedConsent = pendingRecordings.size
         } else {
@@ -163,18 +154,48 @@ class CallSyncRepositoryImpl @Inject constructor(
                     continue
                 }
 
-                val outcome = syncRecordingForCall(parentCall, recording)
-                if (outcome.succeeded) {
+                val uploadOutcome = uploadRecordingToAudioApi(parentCall, recording)
+                if (uploadOutcome.succeeded && uploadOutcome.refName != null) {
                     recordingsSynced++
+                    uploadedRefNamesByCall[parentEventId] = uploadOutcome.refName
+
+                    // If the parent call was already synced earlier (late-attached recording),
+                    // notify the call webhook with the uploaded ref_name under the same event_id.
+                    if (parentEventId !in pendingCallEventIds) {
+                        val webhookOutcome = syncCallMetadata(
+                            call = parentCall,
+                            refName = uploadOutcome.refName
+                        )
+                        if (!webhookOutcome.succeeded) {
+                            metadataFailed++
+                            if (webhookOutcome.isRetryable) retryableFailures++
+                        }
+                    }
                 } else {
                     recordingsFailed++
-                    if (outcome.isRetryable) retryableFailures++
+                    if (uploadOutcome.isRetryable) retryableFailures++
                 }
                 processed++
                 _syncExecutionState.value = _syncExecutionState.value.copy(
                     processedItems = processed
                 )
             }
+        }
+
+        // Phase 2: Sync pending call metadata to the call webhook with ref_name when available
+        for (call in pendingCalls) {
+            val refName = uploadedRefNamesByCall[call.eventId] ?: resolveSyncedRefName(call.eventId)
+            val outcome = syncCallMetadata(call = call, refName = refName)
+            if (outcome.succeeded) {
+                metadataSynced++
+            } else {
+                metadataFailed++
+                if (outcome.isRetryable) retryableFailures++
+            }
+            processed++
+            _syncExecutionState.value = _syncExecutionState.value.copy(
+                processedItems = processed
+            )
         }
 
         val now = System.currentTimeMillis()
@@ -211,7 +232,15 @@ class CallSyncRepositoryImpl @Inject constructor(
         return result
     }
 
-    private suspend fun syncCallMetadataOnly(call: CallLog): ItemSyncOutcome {
+    private suspend fun resolveSyncedRefName(eventId: String): String? =
+        recordingDao.getByCallEventId(eventId)
+            .firstOrNull { it.recordingSynced && !it.recordingFileName.isNullOrBlank() }
+            ?.recordingFileName
+
+    private suspend fun syncCallMetadata(
+        call: CallLog,
+        refName: String?
+    ): ItemSyncOutcome {
         val attemptAt = System.currentTimeMillis()
         callLogDao.updateMetadataSyncState(
             eventId = call.eventId,
@@ -222,7 +251,7 @@ class CallSyncRepositoryImpl @Inject constructor(
         )
 
         return try {
-            val dto = WebhookRequestMapper.toDto(call = call, recording = null)
+            val dto = WebhookRequestMapper.toDto(call = call, refName = refName)
             val response = webhookApi.sendCallEvent(dto)
             val body = response.body()
 
@@ -237,10 +266,11 @@ class CallSyncRepositoryImpl @Inject constructor(
                 ItemSyncOutcome(succeeded = true, isRetryable = false)
             } else {
                 val errorMsg = extractErrorMessage(
-                    response = response,
+                    bodyMessage = body?.message,
+                    errorBody = response.errorBody(),
                     fallback = "HTTP ${response.code()}: Webhook did not confirm call save."
                 )
-                val retryable = response.code() >= 500 || response.code() == 408 || response.code() == 429
+                val retryable = isRetryableHttpCode(response.code())
                 callLogDao.updateMetadataSyncState(
                     eventId = call.eventId,
                     synced = false,
@@ -252,25 +282,9 @@ class CallSyncRepositoryImpl @Inject constructor(
                 ItemSyncOutcome(succeeded = false, isRetryable = retryable)
             }
         } catch (e: MalformedJsonException) {
-            callLogDao.updateMetadataSyncState(
-                eventId = call.eventId,
-                synced = false,
-                syncStatus = SyncStatus.FAILED.name,
-                lastSyncAttempt = attemptAt,
-                syncError = "Invalid JSON response from webhook."
-            )
-            Log.w(TAG, "Invalid JSON webhook response for eventId=${call.eventId}", e)
-            ItemSyncOutcome(succeeded = false, isRetryable = false)
+            markMetadataInvalidJson(call.eventId, attemptAt, e)
         } catch (e: JsonParseException) {
-            callLogDao.updateMetadataSyncState(
-                eventId = call.eventId,
-                synced = false,
-                syncStatus = SyncStatus.FAILED.name,
-                lastSyncAttempt = attemptAt,
-                syncError = "Invalid JSON response from webhook."
-            )
-            Log.w(TAG, "Invalid JSON webhook response for eventId=${call.eventId}", e)
-            ItemSyncOutcome(succeeded = false, isRetryable = false)
+            markMetadataInvalidJson(call.eventId, attemptAt, e)
         } catch (e: IOException) {
             val errorMsg = e.message ?: "Network error while sending call metadata."
             callLogDao.updateMetadataSyncState(
@@ -296,10 +310,26 @@ class CallSyncRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun syncRecordingForCall(
+    private suspend fun markMetadataInvalidJson(
+        eventId: String,
+        attemptAt: Long,
+        error: Throwable
+    ): ItemSyncOutcome {
+        callLogDao.updateMetadataSyncState(
+            eventId = eventId,
+            synced = false,
+            syncStatus = SyncStatus.FAILED.name,
+            lastSyncAttempt = attemptAt,
+            syncError = "Invalid JSON response from webhook."
+        )
+        Log.w(TAG, "Invalid JSON webhook response for eventId=$eventId", error)
+        return ItemSyncOutcome(succeeded = false, isRetryable = false)
+    }
+
+    private suspend fun uploadRecordingToAudioApi(
         call: CallLog,
         recording: Recording
-    ): ItemSyncOutcome {
+    ): RecordingUploadOutcome {
         val fileName = recording.recordingFileName?.takeIf { it.isNotBlank() }
             ?: RecordingFileNaming.generateFileName(
                 phoneNumber = call.phoneNumber,
@@ -316,14 +346,13 @@ class CallSyncRepositoryImpl @Inject constructor(
             recordingFileName = fileName
         )
 
-        val encoded = payloadEncoder.validateAndEncode(recording)
-        if (encoded !is RecordingEncodeResult.Success) {
-            val errorReason = when (encoded) {
-                is RecordingEncodeResult.MissingOrInaccessible -> encoded.reason
-                is RecordingEncodeResult.UnsupportedFormat -> encoded.reason
-                is RecordingEncodeResult.Oversized -> encoded.reason
-                is RecordingEncodeResult.Error -> encoded.reason
-                is RecordingEncodeResult.Success -> ""
+        val validation = uploadValidator.validate(recording)
+        if (validation !is RecordingUploadValidationResult.Valid) {
+            val errorReason = when (validation) {
+                is RecordingUploadValidationResult.MissingOrInaccessible -> validation.reason
+                is RecordingUploadValidationResult.UnsupportedFormat -> validation.reason
+                is RecordingUploadValidationResult.Oversized -> validation.reason
+                is RecordingUploadValidationResult.Valid -> ""
             }
             recordingDao.updateRecordingSyncState(
                 recordingId = recording.recordingId,
@@ -332,25 +361,26 @@ class CallSyncRepositoryImpl @Inject constructor(
                 syncError = errorReason,
                 recordingFileName = fileName
             )
-            return ItemSyncOutcome(succeeded = false, isRetryable = false)
+            return RecordingUploadOutcome(succeeded = false, isRetryable = false)
         }
 
-        val finalFileName = replaceExtensionIfNeeded(fileName, encoded.canonicalMimeType)
-        val attemptAt = System.currentTimeMillis()
+        val finalFileName = replaceExtensionIfNeeded(
+            fileName = fileName,
+            canonicalMime = validation.canonicalMimeType,
+            filePath = recording.filePath
+        )
         return try {
-            val dto = WebhookRequestMapper.toDto(
-                call = call,
-                recording = WebhookRecordingDto(
-                    fileName = finalFileName,
-                    mimeType = encoded.canonicalMimeType,
-                    fileData = encoded.base64Data
-                )
-            )
+            val refNamePart = finalFileName.toRequestBody(null)
+            val fileBody = validation.file.asRequestBody(validation.canonicalMimeType.toMediaTypeOrNull())
+            val audioPart = MultipartBody.Part.createFormData("audio", finalFileName, fileBody)
 
-            val response = webhookApi.sendCallEvent(dto)
+            val response = webhookApi.uploadAudio(
+                refName = refNamePart,
+                audio = audioPart
+            )
             val body = response.body()
 
-            if (response.isSuccessful && body?.isRecordingAccepted == true) {
+            if (response.isSuccessful && body?.isUploadAccepted == true) {
                 recordingDao.updateRecordingSyncState(
                     recordingId = recording.recordingId,
                     recordingSynced = true,
@@ -358,22 +388,18 @@ class CallSyncRepositoryImpl @Inject constructor(
                     syncError = null,
                     recordingFileName = finalFileName
                 )
-                if (!call.synced && body.isCallAccepted) {
-                    callLogDao.updateMetadataSyncState(
-                        eventId = call.eventId,
-                        synced = true,
-                        syncStatus = SyncStatus.SYNCED.name,
-                        lastSyncAttempt = attemptAt,
-                        syncError = null
-                    )
-                }
-                ItemSyncOutcome(succeeded = true, isRetryable = false)
+                RecordingUploadOutcome(
+                    succeeded = true,
+                    isRetryable = false,
+                    refName = finalFileName
+                )
             } else {
                 val errorMsg = extractErrorMessage(
-                    response = response,
-                    fallback = "HTTP ${response.code()}: Server did not confirm recording save."
+                    bodyMessage = body?.message,
+                    errorBody = response.errorBody(),
+                    fallback = "HTTP ${response.code()}: Server did not confirm audio upload."
                 )
-                val retryable = response.code() >= 500 || response.code() == 408 || response.code() == 429
+                val retryable = isRetryableHttpCode(response.code())
                 recordingDao.updateRecordingSyncState(
                     recordingId = recording.recordingId,
                     recordingSynced = false,
@@ -381,29 +407,13 @@ class CallSyncRepositoryImpl @Inject constructor(
                     syncError = errorMsg,
                     recordingFileName = finalFileName
                 )
-                Log.w(TAG, "Recording sync rejected for recordingId=${recording.recordingId}: code=${response.code()}")
-                ItemSyncOutcome(succeeded = false, isRetryable = retryable)
+                Log.w(TAG, "Audio upload rejected for recordingId=${recording.recordingId}: code=${response.code()}")
+                RecordingUploadOutcome(succeeded = false, isRetryable = retryable)
             }
         } catch (e: MalformedJsonException) {
-            recordingDao.updateRecordingSyncState(
-                recordingId = recording.recordingId,
-                recordingSynced = false,
-                syncStatus = SyncStatus.FAILED.name,
-                syncError = "Invalid JSON response from webhook.",
-                recordingFileName = finalFileName
-            )
-            Log.w(TAG, "Invalid JSON webhook response for recordingId=${recording.recordingId}", e)
-            ItemSyncOutcome(succeeded = false, isRetryable = false)
+            markRecordingInvalidJson(recording.recordingId, finalFileName, e)
         } catch (e: JsonParseException) {
-            recordingDao.updateRecordingSyncState(
-                recordingId = recording.recordingId,
-                recordingSynced = false,
-                syncStatus = SyncStatus.FAILED.name,
-                syncError = "Invalid JSON response from webhook.",
-                recordingFileName = finalFileName
-            )
-            Log.w(TAG, "Invalid JSON webhook response for recordingId=${recording.recordingId}", e)
-            ItemSyncOutcome(succeeded = false, isRetryable = false)
+            markRecordingInvalidJson(recording.recordingId, finalFileName, e)
         } catch (e: IOException) {
             val errorMsg = e.message ?: "Network error while uploading recording."
             recordingDao.updateRecordingSyncState(
@@ -413,8 +423,8 @@ class CallSyncRepositoryImpl @Inject constructor(
                 syncError = errorMsg,
                 recordingFileName = finalFileName
             )
-            Log.w(TAG, "Network failure syncing recordingId=${recording.recordingId}", e)
-            ItemSyncOutcome(succeeded = false, isRetryable = true)
+            Log.w(TAG, "Network failure uploading recordingId=${recording.recordingId}", e)
+            RecordingUploadOutcome(succeeded = false, isRetryable = true)
         } catch (e: Exception) {
             val errorMsg = e.message ?: "Unexpected error uploading recording."
             recordingDao.updateRecordingSyncState(
@@ -424,20 +434,36 @@ class CallSyncRepositoryImpl @Inject constructor(
                 syncError = errorMsg,
                 recordingFileName = finalFileName
             )
-            Log.e(TAG, "Unexpected error syncing recordingId=${recording.recordingId}", e)
-            ItemSyncOutcome(succeeded = false, isRetryable = false)
+            Log.e(TAG, "Unexpected error uploading recordingId=${recording.recordingId}", e)
+            RecordingUploadOutcome(succeeded = false, isRetryable = false)
         }
     }
 
+    private suspend fun markRecordingInvalidJson(
+        recordingId: String,
+        finalFileName: String,
+        error: Throwable
+    ): RecordingUploadOutcome {
+        recordingDao.updateRecordingSyncState(
+            recordingId = recordingId,
+            recordingSynced = false,
+            syncStatus = SyncStatus.FAILED.name,
+            syncError = "Invalid JSON response from audio upload API.",
+            recordingFileName = finalFileName
+        )
+        Log.w(TAG, "Invalid JSON audio upload response for recordingId=$recordingId", error)
+        return RecordingUploadOutcome(succeeded = false, isRetryable = false)
+    }
+
     private fun extractErrorMessage(
-        response: Response<CallWebhookResponseDto>,
+        bodyMessage: String?,
+        errorBody: ResponseBody?,
         fallback: String
     ): String {
-        val bodyMessage = response.body()?.message?.takeIf { it.isNotBlank() }
-        if (bodyMessage != null) return bodyMessage
+        if (!bodyMessage.isNullOrBlank()) return bodyMessage
 
         val rawError = try {
-            response.errorBody()?.string()?.trim()
+            errorBody?.string()?.trim()
         } catch (_: Exception) {
             null
         }
@@ -451,8 +477,15 @@ class CallSyncRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun replaceExtensionIfNeeded(fileName: String, canonicalMime: String): String {
-        val targetExt = RecordingFileNaming.resolveExtension(canonicalMime)
+    private fun isRetryableHttpCode(code: Int): Boolean =
+        code >= 500 || code == 408 || code == 429
+
+    private fun replaceExtensionIfNeeded(
+        fileName: String,
+        canonicalMime: String,
+        filePath: String
+    ): String {
+        val targetExt = RecordingFileNaming.resolveExtension(canonicalMime, filePath)
         val base = fileName.substringBeforeLast('.', fileName)
         return "$base.$targetExt"
     }
@@ -476,6 +509,12 @@ class CallSyncRepositoryImpl @Inject constructor(
     private data class ItemSyncOutcome(
         val succeeded: Boolean,
         val isRetryable: Boolean
+    )
+
+    private data class RecordingUploadOutcome(
+        val succeeded: Boolean,
+        val isRetryable: Boolean,
+        val refName: String? = null
     )
 
     private companion object {

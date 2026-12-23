@@ -8,7 +8,6 @@ import com.mobile.call.tracking.data.local.entity.CallLogEntity
 import com.mobile.call.tracking.data.local.entity.CallLogWithRecordings
 import com.mobile.call.tracking.data.local.entity.RecordingEntity
 import com.mobile.call.tracking.data.remote.api.CallWebhookApi
-import com.mobile.call.tracking.data.remote.dto.WebhookRecordingDto
 import com.mobile.call.tracking.data.remote.dto.WebhookRequestMapper
 import com.mobile.call.tracking.data.repository.CallSyncRepositoryImpl
 import com.mobile.call.tracking.domain.model.AppSettings
@@ -20,12 +19,11 @@ import com.mobile.call.tracking.domain.model.RecordingSource
 import com.mobile.call.tracking.domain.model.RecordingStatus
 import com.mobile.call.tracking.domain.model.SyncStatus
 import com.mobile.call.tracking.domain.repository.AppSettingsRepository
-import com.mobile.call.tracking.recording.RecordingPayloadEncoder
+import com.mobile.call.tracking.recording.RecordingUploadValidator
 import com.mobile.call.tracking.tracking.WebhookSyncRecorder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -46,7 +44,6 @@ import retrofit2.converter.gson.GsonConverterFactory
 import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.util.Base64
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WebhookDtoAndCallSyncRepositoryTest {
@@ -77,7 +74,7 @@ class WebhookDtoAndCallSyncRepositoryTest {
     }
 
     @Test
-    fun webhookRequestSerializesExplicitNullsAndExpectedIsoFields() {
+    fun webhookRequestSerializesExplicitNullsRefNameAndOmitsBase64Recording() {
         val timestampMillis = LocalDateTime.of(2026, 12, 19, 10, 30, 25)
             .toInstant(ZoneOffset.UTC)
             .toEpochMilli()
@@ -94,8 +91,8 @@ class WebhookDtoAndCallSyncRepositoryTest {
             createdAt = timestampMillis
         )
 
-        val json = gson.toJson(WebhookRequestMapper.toDto(call, recording = null, zoneId = ZoneOffset.UTC))
-        val obj = JsonParser.parseString(json).asJsonObject
+        val jsonWithoutRef = gson.toJson(WebhookRequestMapper.toDto(call, refName = null, zoneId = ZoneOffset.UTC))
+        val obj = JsonParser.parseString(jsonWithoutRef).asJsonObject
 
         assertEquals("call_completed", obj.get("event").asString)
         assertEquals("evt-null-fields", obj.get("event_id").asString)
@@ -107,11 +104,24 @@ class WebhookDtoAndCallSyncRepositoryTest {
         assertEquals("10:30:25", obj.get("call_time").asString)
         assertEquals(240L, obj.get("duration_seconds").asLong)
         assertFalse(obj.get("recording_available").asBoolean)
-        assertTrue(obj.get("recording").isJsonNull)
+        assertTrue(obj.get("ref_name").isJsonNull)
+        assertFalse(obj.has("recording"))
         assertEquals("Android", obj.get("device_platform").asString)
         assertTrue(obj.get("latitude").isJsonNull)
         assertTrue(obj.get("longitude").isJsonNull)
         assertTrue(obj.get("location_name").isJsonNull)
+
+        val jsonWithRef = gson.toJson(
+            WebhookRequestMapper.toDto(
+                call = call,
+                refName = "9876543210_20261219_103025.m4a",
+                zoneId = ZoneOffset.UTC
+            )
+        )
+        val objWithRef = JsonParser.parseString(jsonWithRef).asJsonObject
+        assertTrue(objWithRef.get("recording_available").asBoolean)
+        assertEquals("9876543210_20261219_103025.m4a", objWithRef.get("ref_name").asString)
+        assertFalse(objWithRef.has("recording"))
     }
 
     @Test
@@ -156,9 +166,76 @@ class WebhookDtoAndCallSyncRepositoryTest {
     }
 
     @Test
-    fun syncUploadsM4aRecordingLaterUsingSameEventIdWithoutDuplicatingCall() = runTest(dispatcher) {
+    fun syncUploadsAudioToUploadApiThenSendsRefNameInWebhookOnce() = runTest(dispatcher) {
+        val m4aFile = createValidM4aFile("call_rec.m4a")
+        val callDao = FakeCallLogDao(
+            listOf(
+                sampleCallEntity(
+                    eventId = "evt-with-rec",
+                    recordingStatus = RecordingStatus.IMPORTED,
+                    recordingAvailable = true
+                )
+            )
+        )
+        val recordingDao = FakeRecordingDao(
+            listOf(
+                sampleRecordingEntity(
+                    recordingId = "rec-1",
+                    callEventId = "evt-with-rec",
+                    file = m4aFile
+                )
+            )
+        )
+        val clock = FakeWebhookSyncRecorder()
+        val repo = createRepository(callDao, recordingDao, recordingUploadEnabled = true, clock = clock)
+
+        // 1st request: multipart upload to upload-audio.php
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status":"success","message":"Audio uploaded successfully","data":[]}""")
+        )
+        // 2nd request: webhook call metadata with ref_name
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status":"success","message":"Webhook logged and email sent"}""")
+        )
+
+        val result = repo.syncAllPending()
+
+        assertEquals(1, result.recordingsSynced)
+        assertEquals(1, result.metadataSynced)
+        assertEquals(0, result.recordingsFailed)
+        assertEquals(0, result.metadataFailed)
+        assertEquals(2, server.requestCount)
+
+        val uploadReq = server.takeRequest()
+        assertEquals("/r1demo/upload-audio.php", uploadReq.path)
+        assertTrue(uploadReq.getHeader("Content-Type")?.startsWith("multipart/form-data") == true)
+        val multipartBody = uploadReq.body.readUtf8()
+        assertTrue(multipartBody.contains("name=\"ref_name\""))
+        assertTrue(multipartBody.contains("name=\"audio\""))
+
+        val savedRec = recordingDao.getByRecordingId("rec-1")!!
+        assertTrue(savedRec.recordingSynced)
+        assertEquals(SyncStatus.SYNCED.name, savedRec.recordingSyncStatus)
+        val expectedRefName = savedRec.recordingFileName!!
+        assertTrue(expectedRefName.endsWith(".m4a"))
+        assertTrue(multipartBody.contains(expectedRefName))
+
+        val webhookReq = server.takeRequest()
+        assertEquals("/r1demo/salesmax-webhook.php", webhookReq.path)
+        val webhookPayload = JsonParser.parseString(webhookReq.body.readUtf8()).asJsonObject
+        assertEquals("evt-with-rec", webhookPayload.get("event_id").asString)
+        assertTrue(webhookPayload.get("recording_available").asBoolean)
+        assertEquals(expectedRefName, webhookPayload.get("ref_name").asString)
+        assertFalse(webhookPayload.has("recording"))
+    }
+
+    @Test
+    fun syncUploadsRecordingAttachedAfterMetadataSyncedAndNotifiesWebhookWithRefName() = runTest(dispatcher) {
         val m4aFile = createValidM4aFile("late_rec.m4a")
-        // Metadata was already synced earlier
         val callDao = FakeCallLogDao(
             listOf(
                 sampleCallEntity(
@@ -179,40 +256,44 @@ class WebhookDtoAndCallSyncRepositoryTest {
                 )
             )
         )
-        val clock = FakeWebhookSyncRecorder()
-        val repo = createRepository(callDao, recordingDao, recordingUploadEnabled = true, clock = clock)
+        val repo = createRepository(callDao, recordingDao, recordingUploadEnabled = true)
 
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)
-                .setBody("""{"success":true,"event_id":"evt-original","call_saved":true,"recording_saved":true,"message":"Call and recording saved successfully"}""")
+                .setBody("""{"status":"success","message":"Audio uploaded","data":{"id":42}}""")
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"success":true,"event_id":"evt-original","call_saved":true,"recording_saved":null,"message":"Call saved successfully"}""")
         )
 
         val result = repo.syncAllPending()
 
         assertEquals(0, result.metadataSynced)
         assertEquals(1, result.recordingsSynced)
-        assertEquals(1, server.requestCount)
+        assertEquals(0, result.metadataFailed)
+        assertEquals(0, result.recordingsFailed)
+        assertEquals(2, server.requestCount)
 
-        val recordedReq = server.takeRequest()
-        val payload = JsonParser.parseString(recordedReq.body.readUtf8()).asJsonObject
+        val uploadReq = server.takeRequest()
+        assertEquals("/r1demo/upload-audio.php", uploadReq.path)
+
+        val webhookReq = server.takeRequest()
+        assertEquals("/r1demo/salesmax-webhook.php", webhookReq.path)
+        val payload = JsonParser.parseString(webhookReq.body.readUtf8()).asJsonObject
         assertEquals("evt-original", payload.get("event_id").asString)
         assertTrue(payload.get("recording_available").asBoolean)
-        val recObj = payload.getAsJsonObject("recording")
-        assertTrue(recObj.get("file_name").asString.endsWith(".m4a"))
-        assertEquals("audio/mp4", recObj.get("mime_type").asString)
-        assertEquals(
-            Base64.getEncoder().encodeToString(m4aFile.readBytes()),
-            recObj.get("file_data").asString
-        )
 
         val savedRec = recordingDao.getByRecordingId("rec-late")!!
         assertTrue(savedRec.recordingSynced)
         assertEquals(SyncStatus.SYNCED.name, savedRec.recordingSyncStatus)
+        assertEquals(savedRec.recordingFileName, payload.get("ref_name").asString)
     }
 
     @Test
-    fun recordingUploadDisabledSkipsAudioWhileStillSyncingMetadata() = runTest(dispatcher) {
+    fun recordingUploadDisabledSkipsAudioWhileStillSyncingMetadataWithNullRefName() = runTest(dispatcher) {
         val m4aFile = createValidM4aFile("consent_off.m4a")
         val callDao = FakeCallLogDao(listOf(sampleCallEntity(eventId = "evt-consent")))
         val recordingDao = FakeRecordingDao(
@@ -233,20 +314,17 @@ class WebhookDtoAndCallSyncRepositoryTest {
         assertEquals(1, result.recordingsSkippedConsent)
         assertEquals(1, server.requestCount)
         assertFalse(recordingDao.getByRecordingId("rec-1")!!.recordingSynced)
+
+        val req = server.takeRequest()
+        assertEquals("/r1demo/salesmax-webhook.php", req.path)
+        val payload = JsonParser.parseString(req.body.readUtf8()).asJsonObject
+        assertTrue(payload.get("ref_name").isJsonNull)
     }
 
     @Test
-    fun backendRecordingSaveFalseKeepsRecordingPendingFailedWhileMetadataRemainsSynced() = runTest(dispatcher) {
+    fun audioUploadFailureKeepsRecordingFailedWhileMetadataStillSyncsWithoutRefName() = runTest(dispatcher) {
         val wavFile = createValidWavFile("fail_audio.wav")
-        val callDao = FakeCallLogDao(
-            listOf(
-                sampleCallEntity(
-                    eventId = "evt-audio-fail",
-                    synced = true,
-                    syncStatus = SyncStatus.SYNCED.name
-                )
-            )
-        )
+        val callDao = FakeCallLogDao(listOf(sampleCallEntity(eventId = "evt-audio-fail")))
         val recordingDao = FakeRecordingDao(
             listOf(sampleRecordingEntity("rec-fail", "evt-audio-fail", wavFile, mimeType = "audio/wav"))
         )
@@ -254,49 +332,91 @@ class WebhookDtoAndCallSyncRepositoryTest {
 
         server.enqueue(
             MockResponse()
+                .setResponseCode(415)
+                .setBody("""{"status":"error","message":"Unsupported audio format","data":[]}""")
+        )
+        server.enqueue(
+            MockResponse()
                 .setResponseCode(200)
-                .setBody("""{"success":false,"event_id":"evt-audio-fail","call_saved":true,"recording_saved":false,"message":"Disk write failed"}""")
+                .setBody("""{"status":"success","message":"Webhook logged"}""")
         )
 
         val result = repo.syncAllPending()
+        assertEquals(1, result.metadataSynced)
         assertEquals(0, result.recordingsSynced)
         assertEquals(1, result.recordingsFailed)
 
         val rec = recordingDao.getByRecordingId("rec-fail")!!
         assertFalse(rec.recordingSynced)
         assertEquals(SyncStatus.FAILED.name, rec.recordingSyncStatus)
-        assertEquals("Disk write failed", rec.recordingSyncError)
+        assertEquals("Unsupported audio format", rec.recordingSyncError)
         assertTrue(callDao.getByEventId("evt-audio-fail")!!.synced)
+
+        server.takeRequest() // upload-audio.php
+        val webhookReq = server.takeRequest()
+        val payload = JsonParser.parseString(webhookReq.body.readUtf8()).asJsonObject
+        assertTrue(payload.get("ref_name").isJsonNull)
     }
 
     @Test
-    fun syncAcceptsStatusSuccessResponseFormatReturnedByLiveWebhook() = runTest(dispatcher) {
-        val m4aFile = createValidM4aFile("live_format.m4a")
-        val callDao = FakeCallLogDao(listOf(sampleCallEntity(eventId = "evt-live-status")))
+    fun webhookFailureAfterAudioUploadRetriesWebhookWithRefNameWithoutReUploadingAudio() = runTest(dispatcher) {
+        val m4aFile = createValidM4aFile("retry_webhook.m4a")
+        val callDao = FakeCallLogDao(
+            listOf(
+                sampleCallEntity(
+                    eventId = "evt-retry-wh",
+                    recordingStatus = RecordingStatus.IMPORTED,
+                    recordingAvailable = true
+                )
+            )
+        )
         val recordingDao = FakeRecordingDao(
-            listOf(sampleRecordingEntity("rec-live", "evt-live-status", m4aFile))
+            listOf(sampleRecordingEntity("rec-retry", "evt-retry-wh", m4aFile))
         )
         val repo = createRepository(callDao, recordingDao, recordingUploadEnabled = true)
 
+        // First attempt: upload succeeds, webhook fails with 500
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)
-                .setBody("""{"status":"success","message":"Webhook logged and email sent"}""")
+                .setBody("""{"status":"success","message":"Uploaded","data":[]}""")
         )
         server.enqueue(
             MockResponse()
-                .setResponseCode(200)
-                .setBody("""{"status":"success","message":"Webhook logged and email sent"}""")
+                .setResponseCode(500)
+                .setBody("""{"status":"error","message":"Server busy"}""")
         )
 
-        val result = repo.syncAllPending()
+        val firstResult = repo.syncAllPending()
+        assertEquals(1, firstResult.recordingsSynced)
+        assertEquals(0, firstResult.metadataSynced)
+        assertEquals(1, firstResult.metadataFailed)
+        assertEquals(1, firstResult.retryableFailures)
+        assertTrue(recordingDao.getByRecordingId("rec-retry")!!.recordingSynced)
+        assertFalse(callDao.getByEventId("evt-retry-wh")!!.synced)
 
-        assertEquals(1, result.metadataSynced)
-        assertEquals(1, result.recordingsSynced)
-        assertEquals(0, result.metadataFailed)
-        assertEquals(0, result.recordingsFailed)
-        assertTrue(callDao.getByEventId("evt-live-status")!!.synced)
-        assertTrue(recordingDao.getByRecordingId("rec-live")!!.recordingSynced)
+        // Second attempt: only webhook is called, with ref_name preserved
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status":"success","message":"Webhook logged"}""")
+        )
+
+        val secondResult = repo.syncAllPending()
+        assertEquals(0, secondResult.recordingsSynced)
+        assertEquals(1, secondResult.metadataSynced)
+        assertEquals(0, secondResult.metadataFailed)
+        assertEquals(3, server.requestCount)
+
+        server.takeRequest() // 1st upload-audio.php
+        server.takeRequest() // 1st salesmax-webhook.php (500)
+        val retryReq = server.takeRequest() // 2nd salesmax-webhook.php (200)
+        assertEquals("/r1demo/salesmax-webhook.php", retryReq.path)
+        val payload = JsonParser.parseString(retryReq.body.readUtf8()).asJsonObject
+        assertEquals(
+            recordingDao.getByRecordingId("rec-retry")!!.recordingFileName,
+            payload.get("ref_name").asString
+        )
     }
 
     @Test
@@ -331,7 +451,7 @@ class WebhookDtoAndCallSyncRepositoryTest {
             recordingDao = recordingDao,
             appSettingsRepository = FakeAppSettingsRepository(recordingUploadEnabled),
             webhookApi = api,
-            payloadEncoder = RecordingPayloadEncoder(dispatcher),
+            uploadValidator = RecordingUploadValidator(dispatcher),
             webhookSyncRecorder = clock,
             ioDispatcher = dispatcher
         )

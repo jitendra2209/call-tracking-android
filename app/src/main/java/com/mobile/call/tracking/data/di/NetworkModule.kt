@@ -14,8 +14,9 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
 /**
- * Provides Retrofit/OkHttp networking configured for individual JSON webhook requests.
- * Uses [GsonBuilder.serializeNulls] so nullable location and recording fields are
+ * Provides Retrofit/OkHttp networking configured for call webhook JSON requests
+ * and multipart audio file uploads.
+ * Uses [GsonBuilder.serializeNulls] so nullable location and ref_name fields are
  * explicitly transmitted in the JSON payload.
  */
 @Module
@@ -34,8 +35,8 @@ object NetworkModule {
     @Singleton
     fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30L, TimeUnit.SECONDS)
-        .readTimeout(60L, TimeUnit.SECONDS)
-        .writeTimeout(60L, TimeUnit.SECONDS)
+        .readTimeout(120L, TimeUnit.SECONDS)
+        .writeTimeout(120L, TimeUnit.SECONDS)
         .build()
 
     @Provides

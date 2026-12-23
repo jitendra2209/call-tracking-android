@@ -10,8 +10,8 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 
 /**
- * Deferred WorkManager worker synchronizing pending call metadata and
- * consented Base64 recordings to the backend webhook with exponential backoff.
+ * Deferred WorkManager worker synchronizing consented multipart audio uploads
+ * and pending call metadata to the backend webhook with exponential backoff.
  */
 @HiltWorker
 class CallSyncWorker @AssistedInject constructor(
