@@ -89,7 +89,9 @@ fun CallDetailsScreen(
         onNavigateBack = onNavigateBack,
         onScanDeviceRecordings = viewModel::scanDeviceRecordings,
         onImportRecording = {
-            openDocumentLauncher.launch(arrayOf("audio/*"))
+            openDocumentLauncher.launch(
+                arrayOf("audio/*", "video/3gpp", "video/3gpp2", "application/ogg")
+            )
         },
         onRetrySync = viewModel::retrySync,
         onTogglePlayPause = viewModel::togglePlayPause,

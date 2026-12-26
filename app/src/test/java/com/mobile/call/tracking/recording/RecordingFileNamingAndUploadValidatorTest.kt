@@ -71,6 +71,20 @@ class RecordingFileNamingAndUploadValidatorTest {
         val mp3Result = validator.validate(sampleRecording(mp3File, mimeType = "audio/mp3"))
         assertTrue(mp3Result is RecordingUploadValidationResult.Valid)
         assertEquals("audio/mpeg", (mp3Result as RecordingUploadValidationResult.Valid).canonicalMimeType)
+
+        val samsung3gaFile = tempFolder.newFile("samsung_call.3ga").apply {
+            writeBytes(byteArrayOf(0x00, 0x00, 0x00, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte()))
+        }
+        val samsungResult = validator.validate(sampleRecording(samsung3gaFile, mimeType = "video/3gpp"))
+        assertTrue(samsungResult is RecordingUploadValidationResult.Valid)
+        assertEquals("audio/3gpp", (samsungResult as RecordingUploadValidationResult.Valid).canonicalMimeType)
+
+        val oggFile = tempFolder.newFile("voice.ogg").apply {
+            writeBytes(byteArrayOf('O'.code.toByte(), 'g'.code.toByte(), 'g'.code.toByte(), 'S'.code.toByte()))
+        }
+        val oggResult = validator.validate(sampleRecording(oggFile, mimeType = "application/ogg; codecs=opus"))
+        assertTrue(oggResult is RecordingUploadValidationResult.Valid)
+        assertEquals("audio/ogg", (oggResult as RecordingUploadValidationResult.Valid).canonicalMimeType)
     }
 
     @Test

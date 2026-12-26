@@ -78,11 +78,20 @@ class RecordingUploadValidator @Inject constructor(
 
     companion object {
         fun normalizeUploadMimeType(mimeType: String): String =
-            when (mimeType.trim().lowercase()) {
-                "audio/x-m4a", "audio/m4a" -> "audio/mp4"
-                "audio/x-wav", "audio/wave" -> "audio/wav"
-                "audio/mp3" -> "audio/mpeg"
-                else -> mimeType.trim().lowercase()
+            when (RecordingFileRules.stripMimeParameters(mimeType)) {
+                "audio/x-m4a", "audio/m4a", "audio/mp4a-latm" -> "audio/mp4"
+                "audio/x-wav", "audio/wave", "audio/vnd.wave" -> "audio/wav"
+                "audio/mp3", "audio/x-mp3", "audio/mpeg3", "audio/x-mpeg-3" -> "audio/mpeg"
+                "audio/x-aac", "audio/aac-adts", "audio/x-hx-aac-adts" -> "audio/aac"
+                "audio/amr-nb" -> "audio/amr"
+                "video/3gpp", "audio/3gp", "audio/3ga" -> "audio/3gpp"
+                "video/3gpp2" -> "audio/3gpp2"
+                "application/ogg", "application/x-ogg", "audio/vorbis" -> "audio/ogg"
+                "audio/x-flac" -> "audio/flac"
+                "video/webm" -> "audio/webm"
+                "audio/x-speex" -> "audio/speex"
+                "audio/x-aiff" -> "audio/aiff"
+                else -> RecordingFileRules.stripMimeParameters(mimeType)
             }
     }
 }

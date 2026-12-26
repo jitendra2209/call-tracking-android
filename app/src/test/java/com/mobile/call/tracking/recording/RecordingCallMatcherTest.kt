@@ -155,6 +155,13 @@ class RecordingCallMatcherTest {
                 isSystemRecordingFlag = false
             )
         )
+        assertTrue(
+            RecordingPathFilter.isLikelyCallRecording(
+                relativePathOrData = "Call/",
+                displayName = "Voice_001.3ga",
+                isSystemRecordingFlag = false
+            )
+        )
         assertFalse(
             RecordingPathFilter.isLikelyCallRecording(
                 relativePathOrData = "Music/Favorites/",

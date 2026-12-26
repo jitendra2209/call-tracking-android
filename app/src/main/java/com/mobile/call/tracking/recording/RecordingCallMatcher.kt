@@ -303,7 +303,9 @@ object RecordingPathFilter {
             return true
         }
 
-        return pathLower.contains("/call/") ||
+        return pathLower == "call" ||
+            pathLower.startsWith("call/") ||
+            pathLower.contains("/call/") ||
             pathLower.endsWith("/call") ||
             nameLower.startsWith("call_") ||
             nameLower.startsWith("call ")

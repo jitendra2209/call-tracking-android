@@ -21,19 +21,25 @@ object RecordingFileNaming {
     }
 
     fun resolveExtension(mimeType: String?, filePath: String? = null): String {
-        val normalizedMime = mimeType?.trim()?.lowercase().orEmpty()
+        val normalizedMime = RecordingFileRules.stripMimeParameters(mimeType)
         return when (normalizedMime) {
-            "audio/mp4", "audio/x-m4a", "audio/m4a" -> "m4a"
-            "audio/wav", "audio/x-wav", "audio/wave" -> "wav"
-            "audio/mpeg", "audio/mp3" -> "mp3"
-            "audio/aac" -> "aac"
-            "audio/amr" -> "amr"
+            "audio/mp4", "audio/x-m4a", "audio/m4a", "audio/mp4a-latm" -> "m4a"
+            "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave" -> "wav"
+            "audio/mpeg", "audio/mp3", "audio/x-mp3", "audio/mpeg3", "audio/x-mpeg-3" -> "mp3"
+            "audio/aac", "audio/x-aac", "audio/aac-adts", "audio/x-hx-aac-adts" -> "aac"
+            "audio/amr", "audio/amr-nb" -> "amr"
             "audio/amr-wb" -> "awb"
-            "audio/ogg" -> "ogg"
+            "audio/ogg", "application/ogg", "application/x-ogg", "audio/vorbis" -> "ogg"
             "audio/opus" -> "opus"
-            "audio/3gpp" -> "3gp"
-            "audio/flac" -> "flac"
-            "audio/webm" -> "webm"
+            "audio/speex", "audio/x-speex" -> "spx"
+            "audio/3gpp", "audio/3gp", "audio/3ga", "video/3gpp" -> "3gp"
+            "audio/3gpp2", "video/3gpp2" -> "3g2"
+            "audio/flac", "audio/x-flac" -> "flac"
+            "audio/webm", "video/webm" -> "webm"
+            "audio/x-matroska" -> "mka"
+            "audio/x-ms-wma" -> "wma"
+            "audio/aiff", "audio/x-aiff" -> "aiff"
+            "audio/x-caf" -> "caf"
             else -> {
                 val pathExt = filePath?.substringAfterLast('.', "")
                     ?.trim()

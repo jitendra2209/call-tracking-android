@@ -169,30 +169,56 @@ object RecordingFileRules {
     const val MAX_IMPORT_SIZE_BYTES = 100L * 1024L * 1024L
 
     private val SUPPORTED_EXTENSIONS = setOf(
-        "mp3", "m4a", "aac", "amr", "awb", "ogg", "oga", "opus", "wav", "3gp", "3gpp", "flac", "webm"
+        "mp3", "m4a", "m4b", "aac", "adts", "amr", "awb",
+        "ogg", "oga", "opus", "spx",
+        "wav", "wave", "3gp", "3gpp", "3ga", "3g2", "3gpp2",
+        "flac", "webm", "weba", "mka", "wma", "aif", "aiff", "caf"
     )
 
-    private val EXTENSION_BY_MIME = mapOf(
-        "audio/mpeg" to "mp3",
-        "audio/mp3" to "mp3",
-        "audio/mp4" to "m4a",
-        "audio/x-m4a" to "m4a",
-        "audio/m4a" to "m4a",
-        "audio/aac" to "aac",
-        "audio/amr" to "amr",
-        "audio/amr-wb" to "awb",
-        "audio/ogg" to "ogg",
-        "audio/opus" to "opus",
-        "audio/wav" to "wav",
-        "audio/x-wav" to "wav",
-        "audio/3gpp" to "3gp",
-        "audio/flac" to "flac",
-        "audio/webm" to "webm"
+    // Non-audio/* container MIME types that Android OEMs (e.g., Samsung) assign to audio recordings.
+    private val SUPPORTED_CONTAINER_MIMES = setOf(
+        "application/ogg",
+        "application/x-ogg",
+        "video/3gpp",
+        "video/3gpp2",
+        "video/webm"
     )
+
+    private val MIME_BY_EXTENSION = mapOf(
+        "mp3" to "audio/mpeg",
+        "m4a" to "audio/mp4",
+        "m4b" to "audio/mp4",
+        "aac" to "audio/aac",
+        "adts" to "audio/aac",
+        "amr" to "audio/amr",
+        "awb" to "audio/amr-wb",
+        "ogg" to "audio/ogg",
+        "oga" to "audio/ogg",
+        "opus" to "audio/opus",
+        "spx" to "audio/speex",
+        "wav" to "audio/wav",
+        "wave" to "audio/wav",
+        "3gp" to "audio/3gpp",
+        "3gpp" to "audio/3gpp",
+        "3ga" to "audio/3gpp",
+        "3g2" to "audio/3gpp2",
+        "3gpp2" to "audio/3gpp2",
+        "flac" to "audio/flac",
+        "webm" to "audio/webm",
+        "weba" to "audio/webm",
+        "mka" to "audio/x-matroska",
+        "wma" to "audio/x-ms-wma",
+        "aif" to "audio/aiff",
+        "aiff" to "audio/aiff",
+        "caf" to "audio/x-caf"
+    )
+
+    fun stripMimeParameters(mimeType: String?): String =
+        mimeType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
 
     fun isSupportedAudioType(mimeType: String?, displayName: String?): Boolean {
-        val normalizedMime = mimeType?.trim()?.lowercase()
-        if (normalizedMime != null && normalizedMime.startsWith("audio/")) {
+        val normalizedMime = stripMimeParameters(mimeType)
+        if (normalizedMime.startsWith("audio/") || normalizedMime in SUPPORTED_CONTAINER_MIMES) {
             return true
         }
         val extension = displayName?.substringAfterLast('.', "")?.trim()?.lowercase()
@@ -200,25 +226,18 @@ object RecordingFileRules {
     }
 
     fun resolveMimeType(mimeType: String?, displayName: String?): String {
-        val normalized = mimeType?.trim()?.lowercase()
-        if (!normalized.isNullOrEmpty() && normalized.startsWith("audio/")) {
+        val normalized = stripMimeParameters(mimeType)
+        when (normalized) {
+            "video/3gpp" -> return "audio/3gpp"
+            "video/3gpp2" -> return "audio/3gpp2"
+            "video/webm" -> return "audio/webm"
+            "application/ogg", "application/x-ogg" -> return "audio/ogg"
+        }
+        if (normalized.startsWith("audio/")) {
             return normalized
         }
         val ext = displayName?.substringAfterLast('.', "")?.trim()?.lowercase()
-        return when (ext) {
-            "mp3" -> "audio/mpeg"
-            "m4a" -> "audio/mp4"
-            "aac" -> "audio/aac"
-            "amr" -> "audio/amr"
-            "awb" -> "audio/amr-wb"
-            "ogg", "oga" -> "audio/ogg"
-            "opus" -> "audio/opus"
-            "wav" -> "audio/wav"
-            "3gp", "3gpp" -> "audio/3gpp"
-            "flac" -> "audio/flac"
-            "webm" -> "audio/webm"
-            else -> "audio/mpeg"
-        }
+        return MIME_BY_EXTENSION[ext] ?: "audio/mpeg"
     }
 
     fun buildSafeFileName(
@@ -228,7 +247,7 @@ object RecordingFileRules {
     ): String {
         val safeCall = callEventId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifEmpty { "call" }
         val safeRec = recordingId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(36).ifEmpty { "rec" }
-        val ext = EXTENSION_BY_MIME[mimeType.lowercase()] ?: "m4a"
+        val ext = RecordingFileNaming.resolveExtension(mimeType)
         return "rec_${safeCall}_${safeRec}.$ext"
     }
 }
