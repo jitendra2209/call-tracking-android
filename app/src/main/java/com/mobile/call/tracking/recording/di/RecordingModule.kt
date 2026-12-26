@@ -1,6 +1,8 @@
 package com.mobile.call.tracking.recording.di
 
+import com.mobile.call.tracking.recording.AndroidAudioUploadPreparer
 import com.mobile.call.tracking.recording.AndroidRecordingFileValidator
+import com.mobile.call.tracking.recording.AudioUploadPreparer
 import com.mobile.call.tracking.recording.CallRecordingAutoImporter
 import com.mobile.call.tracking.recording.CallRecordingProvider
 import com.mobile.call.tracking.recording.RecordingDiscoveryManager
@@ -53,4 +55,10 @@ abstract class RecordingModule {
     abstract fun bindCallRecordingAutoImporter(
         impl: RecordingDiscoveryManager
     ): CallRecordingAutoImporter
+
+    @Binds
+    @Singleton
+    abstract fun bindAudioUploadPreparer(
+        impl: AndroidAudioUploadPreparer
+    ): AudioUploadPreparer
 }

@@ -19,6 +19,8 @@ import com.mobile.call.tracking.domain.model.RecordingSource
 import com.mobile.call.tracking.domain.model.RecordingStatus
 import com.mobile.call.tracking.domain.model.SyncStatus
 import com.mobile.call.tracking.domain.repository.AppSettingsRepository
+import com.mobile.call.tracking.recording.AudioUploadPreparer
+import com.mobile.call.tracking.recording.PreparedUploadAudio
 import com.mobile.call.tracking.recording.RecordingUploadValidator
 import com.mobile.call.tracking.tracking.WebhookSyncRecorder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -440,11 +442,88 @@ class WebhookDtoAndCallSyncRepositoryTest {
         assertFalse(callDao.getByEventId("evt-bad-json")!!.synced)
     }
 
+    @Test
+    fun syncConvertsNonStandardAudioToTemporaryM4aAndCleansUpTempFile() = runTest(dispatcher) {
+        val samsung3gp = tempFolder.newFile("samsung_call.3gp").apply {
+            writeBytes(
+                byteArrayOf(
+                    0x00, 0x00, 0x00, 0x18,
+                    'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+                    '3'.code.toByte(), 'g'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte()
+                )
+            )
+        }
+        val convertedTempM4a = createValidM4aFile("converted_upload.m4a")
+        val fakePreparer = AudioUploadPreparer { _, _ ->
+            PreparedUploadAudio(
+                file = convertedTempM4a,
+                mimeType = "audio/mp4",
+                isTemporary = true
+            )
+        }
+        val callDao = FakeCallLogDao(
+            listOf(
+                sampleCallEntity(
+                    eventId = "evt-samsung",
+                    recordingStatus = RecordingStatus.RECORDED,
+                    recordingAvailable = true
+                )
+            )
+        )
+        val recordingDao = FakeRecordingDao(
+            listOf(
+                sampleRecordingEntity(
+                    recordingId = "rec-samsung",
+                    callEventId = "evt-samsung",
+                    file = samsung3gp,
+                    mimeType = "video/3gpp"
+                )
+            )
+        )
+        val repo = createRepository(
+            callLogDao = callDao,
+            recordingDao = recordingDao,
+            recordingUploadEnabled = true,
+            audioUploadPreparer = fakePreparer
+        )
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status":"success","message":"Audio uploaded successfully","data":[]}""")
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"success":true,"event_id":"evt-samsung","call_saved":true,"recording_saved":true,"message":"Call saved"}""")
+        )
+
+        val result = repo.syncAllPending()
+
+        assertEquals(1, result.recordingsSynced)
+        assertEquals(1, result.metadataSynced)
+        assertFalse(convertedTempM4a.exists())
+        assertTrue(samsung3gp.exists())
+
+        val uploadReq = server.takeRequest()
+        val multipartBody = uploadReq.body.readUtf8()
+        assertTrue(multipartBody.contains(".m4a"))
+        val savedRec = recordingDao.getByRecordingId("rec-samsung")!!
+        assertTrue(savedRec.recordingFileName?.endsWith(".m4a") == true)
+    }
+
     private fun createRepository(
         callLogDao: CallLogDao,
         recordingDao: RecordingDao,
         recordingUploadEnabled: Boolean,
-        clock: FakeWebhookSyncRecorder = FakeWebhookSyncRecorder()
+        clock: FakeWebhookSyncRecorder = FakeWebhookSyncRecorder(),
+        audioUploadPreparer: AudioUploadPreparer = AudioUploadPreparer { sourceFile, canonicalMimeType ->
+            PreparedUploadAudio(
+                file = sourceFile,
+                mimeType = canonicalMimeType,
+                isTemporary = false
+            )
+        }
     ): CallSyncRepositoryImpl {
         return CallSyncRepositoryImpl(
             callLogDao = callLogDao,
@@ -452,6 +531,7 @@ class WebhookDtoAndCallSyncRepositoryTest {
             appSettingsRepository = FakeAppSettingsRepository(recordingUploadEnabled),
             webhookApi = api,
             uploadValidator = RecordingUploadValidator(dispatcher),
+            audioUploadPreparer = audioUploadPreparer,
             webhookSyncRecorder = clock,
             ioDispatcher = dispatcher
         )

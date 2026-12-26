@@ -18,6 +18,7 @@ import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.domain.repository.CallSyncRepository
 import com.mobile.call.tracking.domain.repository.SyncBatchResult
 import com.mobile.call.tracking.domain.repository.SyncExecutionState
+import com.mobile.call.tracking.recording.AudioUploadPreparer
 import com.mobile.call.tracking.recording.RecordingFileNaming
 import com.mobile.call.tracking.recording.RecordingUploadValidationResult
 import com.mobile.call.tracking.recording.RecordingUploadValidator
@@ -48,6 +49,7 @@ class CallSyncRepositoryImpl @Inject constructor(
     private val appSettingsRepository: AppSettingsRepository,
     private val webhookApi: CallWebhookApi,
     private val uploadValidator: RecordingUploadValidator,
+    private val audioUploadPreparer: AudioUploadPreparer,
     private val webhookSyncRecorder: WebhookSyncRecorder,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : CallSyncRepository {
@@ -364,14 +366,18 @@ class CallSyncRepositoryImpl @Inject constructor(
             return RecordingUploadOutcome(succeeded = false, isRetryable = false)
         }
 
+        val prepared = audioUploadPreparer.prepareForUpload(
+            sourceFile = validation.file,
+            canonicalMimeType = validation.canonicalMimeType
+        )
         val finalFileName = replaceExtensionIfNeeded(
             fileName = fileName,
-            canonicalMime = validation.canonicalMimeType,
-            filePath = recording.filePath
+            canonicalMime = prepared.mimeType,
+            filePath = prepared.file.absolutePath
         )
         return try {
             val refNamePart = finalFileName.toRequestBody(null)
-            val fileBody = validation.file.asRequestBody(validation.canonicalMimeType.toMediaTypeOrNull())
+            val fileBody = prepared.file.asRequestBody(prepared.mimeType.toMediaTypeOrNull())
             val audioPart = MultipartBody.Part.createFormData("audio", finalFileName, fileBody)
 
             val response = webhookApi.uploadAudio(
@@ -436,6 +442,10 @@ class CallSyncRepositoryImpl @Inject constructor(
             )
             Log.e(TAG, "Unexpected error uploading recordingId=${recording.recordingId}", e)
             RecordingUploadOutcome(succeeded = false, isRetryable = false)
+        } finally {
+            if (prepared.isTemporary) {
+                prepared.file.delete()
+            }
         }
     }
 

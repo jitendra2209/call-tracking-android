@@ -6,6 +6,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -129,6 +130,47 @@ class RecordingFileNamingAndUploadValidatorTest {
             validator.validate(sampleRecording(large, "audio/wav"), maxAudioBytes = 100L)
                 is RecordingUploadValidationResult.Oversized
         )
+    }
+
+    @Test
+    fun containerInspectorDistinguishesStandardM4aFromSamsung3gpAndOtherFormats() {
+        val standardM4a = tempFolder.newFile("standard.m4a").apply {
+            writeBytes(
+                byteArrayOf(
+                    0x00, 0x00, 0x00, 0x18,
+                    'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+                    'M'.code.toByte(), '4'.code.toByte(), 'A'.code.toByte(), ' '.code.toByte()
+                )
+            )
+        }
+        assertTrue(AudioContainerInspector.isStandardM4aContainer(standardM4a))
+
+        val mp42M4a = tempFolder.newFile("mp42.m4a").apply {
+            writeBytes(
+                byteArrayOf(
+                    0x00, 0x00, 0x00, 0x18,
+                    'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+                    'm'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(), '2'.code.toByte()
+                )
+            )
+        }
+        assertTrue(AudioContainerInspector.isStandardM4aContainer(mp42M4a))
+
+        val samsung3gpInsideM4a = tempFolder.newFile("samsung.m4a").apply {
+            writeBytes(
+                byteArrayOf(
+                    0x00, 0x00, 0x00, 0x18,
+                    'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+                    '3'.code.toByte(), 'g'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte()
+                )
+            )
+        }
+        assertFalse(AudioContainerInspector.isStandardM4aContainer(samsung3gpInsideM4a))
+
+        val wavFile = tempFolder.newFile("sample_wav.wav").apply {
+            writeBytes("RIFF\u0024\u0000\u0000\u0000WAVE".toByteArray(Charsets.US_ASCII))
+        }
+        assertFalse(AudioContainerInspector.isStandardM4aContainer(wavFile))
     }
 
     private fun sampleRecording(file: File, mimeType: String) = Recording(
