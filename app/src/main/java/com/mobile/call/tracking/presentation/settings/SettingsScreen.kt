@@ -1,6 +1,7 @@
 package com.mobile.call.tracking.presentation.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Link
@@ -28,6 +30,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -42,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -49,9 +54,11 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mobile.call.tracking.domain.model.SimSelection
 import com.mobile.call.tracking.presentation.components.CallFormatters
 import com.mobile.call.tracking.presentation.components.TwoTabCallPickerDialog
 import com.mobile.call.tracking.recording.RecordingPlaybackState
+import com.mobile.call.tracking.tracking.SimSlotInfo
 import com.mobile.call.tracking.ui.theme.CallTrackingTheme
 
 @Composable
@@ -81,6 +88,8 @@ fun SettingsScreen(
     SettingsContent(
         uiState = uiState,
         onToggleAutoTracking = viewModel::setAutoTrackingEnabled,
+        onSelectSim = viewModel::setSimSelection,
+        onSaveSimNumbers = viewModel::saveSimCustomNumbers,
         onTogglePlayPause = viewModel::togglePlayPause,
         onSeekTo = viewModel::seekTo,
         onLinkUnassignedRecording = { pendingAssignRecordingId = it },
@@ -94,6 +103,8 @@ fun SettingsScreen(
 fun SettingsContent(
     uiState: SettingsUiState,
     onToggleAutoTracking: (Boolean) -> Unit,
+    onSelectSim: (SimSelection) -> Unit,
+    onSaveSimNumbers: (String?, String?) -> Unit,
     onTogglePlayPause: (UnassignedRecordingUi) -> Unit,
     onSeekTo: (Long) -> Unit,
     onLinkUnassignedRecording: (String) -> Unit,
@@ -167,6 +178,19 @@ fun SettingsContent(
                             onCheckedChange = onToggleAutoTracking
                         )
                     }
+                }
+            }
+
+            if (uiState.activeSims.isNotEmpty() || uiState.trackingStatus.hasPhoneStatePermission) {
+                item {
+                    SimSettingsCard(
+                        activeSims = uiState.activeSims,
+                        selectedSim = uiState.appSettings.selectedSim,
+                        savedSim1Number = uiState.appSettings.sim1CustomNumber,
+                        savedSim2Number = uiState.appSettings.sim2CustomNumber,
+                        onSelectSim = onSelectSim,
+                        onSaveSimNumbers = onSaveSimNumbers
+                    )
                 }
             }
 
@@ -371,6 +395,103 @@ private fun PreferenceStatusRow(
     }
 }
 
+@Composable
+private fun SimSettingsCard(
+    activeSims: List<SimSlotInfo>,
+    selectedSim: SimSelection,
+    savedSim1Number: String?,
+    savedSim2Number: String?,
+    onSelectSim: (SimSelection) -> Unit,
+    onSaveSimNumbers: (String?, String?) -> Unit
+) {
+    val sim1 = activeSims.firstOrNull { it.slotNumber == 1 } ?: activeSims.getOrNull(0)
+    val sim2 = activeSims.firstOrNull { it.slotNumber == 2 } ?: activeSims.getOrNull(1)
+    var sim1Input by remember(savedSim1Number, sim1?.phoneNumber) {
+        mutableStateOf(savedSim1Number?.takeIf { it.isNotBlank() } ?: sim1?.phoneNumber.orEmpty())
+    }
+    var sim2Input by remember(savedSim2Number, sim2?.phoneNumber) {
+        mutableStateOf(savedSim2Number?.takeIf { it.isNotBlank() } ?: sim2?.phoneNumber.orEmpty())
+    }
+
+    SettingsCard(title = "SIM & Device Number") {
+        if (activeSims.size >= 2) {
+            Text(
+                text = "Active SIMs: ${activeSims.size}. Choose which SIM's calls to track & sync:",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            SimRadioRow(
+                label = "SIM 1 (${sim1?.displayName ?: "Slot 1"})",
+                selected = selectedSim == SimSelection.SIM_1,
+                onClick = { onSelectSim(SimSelection.SIM_1) }
+            )
+            SimRadioRow(
+                label = "SIM 2 (${sim2?.displayName ?: "Slot 2"})",
+                selected = selectedSim == SimSelection.SIM_2,
+                onClick = { onSelectSim(SimSelection.SIM_2) }
+            )
+            SimRadioRow(
+                label = "Both SIMs",
+                selected = selectedSim == SimSelection.BOTH,
+                onClick = { onSelectSim(SimSelection.BOTH) }
+            )
+            HorizontalDivider()
+        } else if (sim1 != null) {
+            PreferenceStatusRow(
+                label = "Active SIM",
+                value = "SIM 1 (${sim1.displayName})"
+            )
+            HorizontalDivider()
+        }
+
+        OutlinedTextField(
+            value = sim1Input,
+            onValueChange = { sim1Input = it },
+            label = { Text(if (activeSims.size >= 2) "SIM 1 Number (user_number)" else "Your Mobile Number (user_number)") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (activeSims.size >= 2) {
+            OutlinedTextField(
+                value = sim2Input,
+                onValueChange = { sim2Input = it },
+                label = { Text("SIM 2 Number (user_number)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        FilledTonalButton(
+            onClick = { onSaveSimNumbers(sim1Input, sim2Input) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Save User Number")
+        }
+    }
+}
+
+@Composable
+private fun SimRadioRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(start = 6.dp)
+        )
+    }
+}
+
 @Preview(showBackground = true)
 @Composable
 private fun SettingsPreview() {
@@ -378,6 +499,8 @@ private fun SettingsPreview() {
         SettingsContent(
             uiState = SettingsUiState(),
             onToggleAutoTracking = {},
+            onSelectSim = {},
+            onSaveSimNumbers = { _, _ -> },
             onTogglePlayPause = {},
             onSeekTo = {},
             onLinkUnassignedRecording = {},

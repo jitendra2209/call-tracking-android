@@ -17,11 +17,15 @@ import com.mobile.call.tracking.domain.model.CallType
 import com.mobile.call.tracking.domain.model.RecordingMode
 import com.mobile.call.tracking.domain.model.RecordingSource
 import com.mobile.call.tracking.domain.model.RecordingStatus
+import com.mobile.call.tracking.domain.model.SimSelection
 import com.mobile.call.tracking.domain.model.SyncStatus
 import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.recording.AudioUploadPreparer
 import com.mobile.call.tracking.recording.PreparedUploadAudio
 import com.mobile.call.tracking.recording.RecordingUploadValidator
+import com.mobile.call.tracking.tracking.SimInfoProvider
+import com.mobile.call.tracking.tracking.SimMatcher
+import com.mobile.call.tracking.tracking.SimSlotInfo
 import com.mobile.call.tracking.tracking.WebhookSyncRecorder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -90,7 +94,10 @@ class WebhookDtoAndCallSyncRepositoryTest {
             callTimestamp = timestampMillis,
             durationSeconds = 240L,
             recordingStatus = RecordingStatus.NONE,
-            createdAt = timestampMillis
+            createdAt = timestampMillis,
+            countryCode = "91",
+            userNumber = "+919999888877",
+            simSlot = 1
         )
 
         val jsonWithoutRef = gson.toJson(WebhookRequestMapper.toDto(call, refName = null, zoneId = ZoneOffset.UTC))
@@ -99,6 +106,8 @@ class WebhookDtoAndCallSyncRepositoryTest {
         assertEquals("call_completed", obj.get("event").asString)
         assertEquals("evt-null-fields", obj.get("event_id").asString)
         assertEquals("+919876543210", obj.get("phone_number").asString)
+        assertEquals("91", obj.get("country_code").asString)
+        assertEquals("+919999888877", obj.get("user_number").asString)
         assertEquals("John", obj.get("contact_name").asString)
         assertEquals("incoming", obj.get("call_type").asString)
         assertEquals("answered", obj.get("call_status").asString)
@@ -223,6 +232,7 @@ class WebhookDtoAndCallSyncRepositoryTest {
         assertTrue(savedRec.recordingSynced)
         assertEquals(SyncStatus.SYNCED.name, savedRec.recordingSyncStatus)
         val expectedRefName = savedRec.recordingFileName!!
+        assertTrue(expectedRefName.startsWith("919876543210_"))
         assertTrue(expectedRefName.endsWith(".m4a"))
         assertTrue(multipartBody.contains(expectedRefName))
 
@@ -512,11 +522,50 @@ class WebhookDtoAndCallSyncRepositoryTest {
         assertTrue(savedRec.recordingFileName?.endsWith(".m4a") == true)
     }
 
+    @Test
+    fun syncFiltersOutUnselectedSimCallsWhenDualSimRestrictedToSim1() = runTest(dispatcher) {
+        val callDao = FakeCallLogDao(
+            listOf(
+                sampleCallEntity(eventId = "evt-sim1", simSlot = 1, userNumber = "+919111111111"),
+                sampleCallEntity(eventId = "evt-sim2", simSlot = 2, userNumber = "+919222222222")
+            )
+        )
+        val recordingDao = FakeRecordingDao(emptyList())
+        val dualSims = listOf(
+            SimSlotInfo(1, 10, null, "Airtel", "Airtel", "+919111111111", "IN"),
+            SimSlotInfo(2, 20, null, "Jio", "Jio", "+919222222222", "IN")
+        )
+        val repo = createRepository(
+            callLogDao = callDao,
+            recordingDao = recordingDao,
+            recordingUploadEnabled = true,
+            selectedSim = SimSelection.SIM_1,
+            simInfoProvider = FakeSimInfoProvider(dualSims)
+        )
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"success":true,"event_id":"evt-sim1","call_saved":true,"recording_saved":null,"message":"Call saved"}""")
+        )
+
+        val result = repo.syncAllPending()
+
+        assertEquals(1, result.metadataSynced)
+        assertEquals(1, server.requestCount)
+        val reqBody = JsonParser.parseString(server.takeRequest().body.readUtf8()).asJsonObject
+        assertEquals("evt-sim1", reqBody.get("event_id").asString)
+        assertEquals("91", reqBody.get("country_code").asString)
+        assertEquals("+919111111111", reqBody.get("user_number").asString)
+    }
+
     private fun createRepository(
         callLogDao: CallLogDao,
         recordingDao: RecordingDao,
         recordingUploadEnabled: Boolean,
         clock: FakeWebhookSyncRecorder = FakeWebhookSyncRecorder(),
+        selectedSim: SimSelection = SimSelection.BOTH,
+        simInfoProvider: SimInfoProvider = FakeSimInfoProvider(),
         audioUploadPreparer: AudioUploadPreparer = AudioUploadPreparer { sourceFile, canonicalMimeType ->
             PreparedUploadAudio(
                 file = sourceFile,
@@ -528,10 +577,11 @@ class WebhookDtoAndCallSyncRepositoryTest {
         return CallSyncRepositoryImpl(
             callLogDao = callLogDao,
             recordingDao = recordingDao,
-            appSettingsRepository = FakeAppSettingsRepository(recordingUploadEnabled),
+            appSettingsRepository = FakeAppSettingsRepository(recordingUploadEnabled, selectedSim),
             webhookApi = api,
             uploadValidator = RecordingUploadValidator(dispatcher),
             audioUploadPreparer = audioUploadPreparer,
+            simInfoProvider = simInfoProvider,
             webhookSyncRecorder = clock,
             ioDispatcher = dispatcher
         )
@@ -566,7 +616,9 @@ class WebhookDtoAndCallSyncRepositoryTest {
         synced: Boolean = false,
         syncStatus: String = SyncStatus.PENDING.name,
         recordingStatus: RecordingStatus = RecordingStatus.NONE,
-        recordingAvailable: Boolean = false
+        recordingAvailable: Boolean = false,
+        simSlot: Int? = null,
+        userNumber: String? = null
     ) = CallLogEntity(
         id = 1L,
         eventId = eventId,
@@ -581,7 +633,10 @@ class WebhookDtoAndCallSyncRepositoryTest {
         createdAt = 1_766_140_225_000L,
         synced = synced,
         syncStatus = syncStatus,
-        recordingAvailable = recordingAvailable
+        recordingAvailable = recordingAvailable,
+        countryCode = "91",
+        userNumber = userNumber,
+        simSlot = simSlot
     )
 
     private fun sampleRecordingEntity(
@@ -608,8 +663,16 @@ class WebhookDtoAndCallSyncRepositoryTest {
         }
     }
 
-    private class FakeAppSettingsRepository(uploadEnabled: Boolean) : AppSettingsRepository {
-        private val flow = MutableStateFlow(AppSettings(recordingUploadEnabled = uploadEnabled))
+    private class FakeAppSettingsRepository(
+        uploadEnabled: Boolean,
+        selectedSim: SimSelection = SimSelection.BOTH
+    ) : AppSettingsRepository {
+        private val flow = MutableStateFlow(
+            AppSettings(
+                recordingUploadEnabled = uploadEnabled,
+                selectedSim = selectedSim
+            )
+        )
         override fun observeSettings(): Flow<AppSettings> = flow
         override suspend fun getSettings(): AppSettings = flow.value
         override suspend fun saveSettings(settings: AppSettings) {
@@ -621,6 +684,26 @@ class WebhookDtoAndCallSyncRepositoryTest {
         }
         override suspend fun updateAutoTrackingEnabled(enabled: Boolean) = Unit
         override suspend fun updateLocationTrackingEnabled(enabled: Boolean) = Unit
+        override suspend fun updateSimSelection(selectedSim: SimSelection, prompted: Boolean) = Unit
+        override suspend fun updateSimCustomNumbers(sim1Number: String?, sim2Number: String?) = Unit
+    }
+
+    private class FakeSimInfoProvider(
+        private val sims: List<SimSlotInfo> = emptyList()
+    ) : SimInfoProvider {
+        override fun getActiveSims(): List<SimSlotInfo> = sims
+        override fun getPhoneAccountToSubscriptionMap(): Map<String, Int> = emptyMap()
+        override fun resolveSimForCall(
+            phoneAccountId: String?,
+            activeSims: List<SimSlotInfo>,
+            phoneAccountToSubMap: Map<String, Int>
+        ): SimSlotInfo? = SimMatcher.resolveSimForCall(phoneAccountId, activeSims, phoneAccountToSubMap)
+        override fun resolveUserNumber(
+            simSlot: Int?,
+            activeSims: List<SimSlotInfo>,
+            settings: AppSettings
+        ): String? = SimMatcher.resolveUserNumber(simSlot, activeSims, settings)
+        override fun defaultCountryIso(activeSims: List<SimSlotInfo>): String = "IN"
     }
 
     private class FakeCallLogDao(initial: List<CallLogEntity>) : CallLogDao {

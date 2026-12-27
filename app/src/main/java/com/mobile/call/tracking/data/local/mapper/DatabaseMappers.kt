@@ -13,6 +13,7 @@ import com.mobile.call.tracking.domain.model.Recording
 import com.mobile.call.tracking.domain.model.RecordingMode
 import com.mobile.call.tracking.domain.model.RecordingSource
 import com.mobile.call.tracking.domain.model.RecordingStatus
+import com.mobile.call.tracking.domain.model.SimSelection
 import com.mobile.call.tracking.domain.model.SyncStatus
 
 fun CallLogEntity.toDomain(): CallLog = CallLog(
@@ -36,7 +37,10 @@ fun CallLogEntity.toDomain(): CallLog = CallLog(
     locationName = locationName,
     locationCapturedAt = locationCapturedAt,
     recordingAvailable = recordingAvailable,
-    recordingReference = recordingReference
+    recordingReference = recordingReference,
+    countryCode = countryCode,
+    userNumber = userNumber,
+    simSlot = simSlot
 )
 
 fun CallLog.toEntity(): CallLogEntity = CallLogEntity(
@@ -60,7 +64,10 @@ fun CallLog.toEntity(): CallLogEntity = CallLogEntity(
     locationName = locationName,
     locationCapturedAt = locationCapturedAt,
     recordingAvailable = recordingAvailable,
-    recordingReference = recordingReference
+    recordingReference = recordingReference,
+    countryCode = countryCode,
+    userNumber = userNumber,
+    simSlot = simSlot
 )
 
 fun RecordingEntity.toDomain(): Recording = Recording(
@@ -109,7 +116,11 @@ fun AppSettingsEntity.toDomain(): AppSettings = AppSettings(
     recordingMode = RecordingMode.fromStorageValue(recordingMode),
     recordingUploadEnabled = recordingUploadEnabled,
     autoTrackingEnabled = autoTrackingEnabled,
-    locationTrackingEnabled = locationTrackingEnabled
+    locationTrackingEnabled = locationTrackingEnabled,
+    selectedSim = SimSelection.fromStorageValue(selectedSim),
+    simSelectionPrompted = simSelectionPrompted,
+    sim1CustomNumber = sim1CustomNumber,
+    sim2CustomNumber = sim2CustomNumber
 )
 
 fun AppSettings.toEntity(): AppSettingsEntity = AppSettingsEntity(
@@ -117,5 +128,9 @@ fun AppSettings.toEntity(): AppSettingsEntity = AppSettingsEntity(
     recordingMode = recordingMode.name,
     recordingUploadEnabled = recordingUploadEnabled,
     autoTrackingEnabled = autoTrackingEnabled,
-    locationTrackingEnabled = locationTrackingEnabled
+    locationTrackingEnabled = locationTrackingEnabled,
+    selectedSim = selectedSim.name,
+    simSelectionPrompted = simSelectionPrompted,
+    sim1CustomNumber = sim1CustomNumber,
+    sim2CustomNumber = sim2CustomNumber
 )

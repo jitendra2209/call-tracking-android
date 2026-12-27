@@ -22,7 +22,19 @@ data class AppSettingsEntity(
     val autoTrackingEnabled: Boolean,
 
     @ColumnInfo(name = "location_tracking_enabled")
-    val locationTrackingEnabled: Boolean = true
+    val locationTrackingEnabled: Boolean = true,
+
+    @ColumnInfo(name = "selected_sim")
+    val selectedSim: String = "BOTH",
+
+    @ColumnInfo(name = "sim_selection_prompted")
+    val simSelectionPrompted: Boolean = false,
+
+    @ColumnInfo(name = "sim1_custom_number")
+    val sim1CustomNumber: String? = null,
+
+    @ColumnInfo(name = "sim2_custom_number")
+    val sim2CustomNumber: String? = null
 ) {
     companion object {
         const val SINGLETON_ID = 1

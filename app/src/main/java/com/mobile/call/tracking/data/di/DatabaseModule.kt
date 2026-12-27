@@ -112,6 +112,18 @@ object DatabaseModule {
         }
     }
 
+    val MIGRATION_4_5 = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `call_logs` ADD COLUMN `country_code` TEXT")
+            db.execSQL("ALTER TABLE `call_logs` ADD COLUMN `user_number` TEXT")
+            db.execSQL("ALTER TABLE `call_logs` ADD COLUMN `sim_slot` INTEGER")
+            db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `selected_sim` TEXT NOT NULL DEFAULT 'BOTH'")
+            db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `sim_selection_prompted` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `sim1_custom_number` TEXT")
+            db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `sim2_custom_number` TEXT")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideCallTrackerDatabase(
@@ -121,7 +133,7 @@ object DatabaseModule {
         CallTrackerDatabase::class.java,
         CallTrackerDatabase.DATABASE_NAME
     )
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
         .build()
 
     @Provides

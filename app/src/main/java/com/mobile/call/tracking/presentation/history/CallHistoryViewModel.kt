@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.mobile.call.tracking.domain.model.CallLog
 import com.mobile.call.tracking.domain.model.CallType
 import com.mobile.call.tracking.domain.model.DateRangeFilter
+import com.mobile.call.tracking.domain.model.SimSelection
+import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.domain.repository.CallLogRepository
 import com.mobile.call.tracking.tracking.CallTrackingManager
 import com.mobile.call.tracking.tracking.TrackingStatus
@@ -52,6 +54,7 @@ data class CallHistoryUiState(
 @HiltViewModel
 class CallHistoryViewModel @Inject constructor(
     private val callLogRepository: CallLogRepository,
+    private val appSettingsRepository: AppSettingsRepository,
     private val callTrackingManager: CallTrackingManager
 ) : ViewModel() {
 
@@ -66,19 +69,22 @@ class CallHistoryViewModel @Inject constructor(
     ) { query, filter, dateRange ->
         Triple(query, filter, dateRange)
     }.flatMapLatest { (query, filter, dateRange) ->
-        callLogRepository.searchCalls(query)
-            .map<List<CallLog>, CallsLoadResult> { list ->
-                val filtered = list
-                    .filter { call ->
-                        filter.matches(call.callType) &&
-                            (dateRange == null || dateRange.containsTimestamp(call.callTimestamp))
-                    }
-                    .sortedByDescending { it.callTimestamp }
-                CallsLoadResult.Success(filtered)
-            }
-            .catch { throwable ->
-                emit(CallsLoadResult.Error(throwable.message ?: "Unable to load call history."))
-            }
+        combine(
+            callLogRepository.searchCalls(query),
+            appSettingsRepository.observeSettings()
+        ) { list, settings ->
+            val enforceSimFilter = settings.selectedSim != SimSelection.BOTH
+            val filtered = list
+                .filter { call ->
+                    filter.matches(call.callType) &&
+                        (dateRange == null || dateRange.containsTimestamp(call.callTimestamp)) &&
+                        (!enforceSimFilter || settings.selectedSim.matchesSimSlot(call.simSlot))
+                }
+                .sortedByDescending { it.callTimestamp }
+            CallsLoadResult.Success(filtered) as CallsLoadResult
+        }.catch { throwable ->
+            emit(CallsLoadResult.Error(throwable.message ?: "Unable to load call history."))
+        }
     }
 
     val uiState: StateFlow<CallHistoryUiState> = combine(

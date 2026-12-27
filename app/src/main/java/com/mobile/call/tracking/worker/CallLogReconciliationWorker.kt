@@ -9,6 +9,7 @@ import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.tracking.CallLogImportResult
 import com.mobile.call.tracking.tracking.CallLogImporter
 import com.mobile.call.tracking.tracking.CallLogPermissionManager
+import com.mobile.call.tracking.tracking.SimInfoProvider
 import com.mobile.call.tracking.tracking.SyncStatusStore
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -23,6 +24,7 @@ class CallLogReconciliationWorker @AssistedInject constructor(
     @Assisted workerParams: WorkerParameters,
     private val permissionManager: CallLogPermissionManager,
     private val appSettingsRepository: AppSettingsRepository,
+    private val simInfoProvider: SimInfoProvider,
     private val callLogImporter: CallLogImporter,
     private val syncStatusStore: SyncStatusStore
 ) : CoroutineWorker(appContext, workerParams) {
@@ -31,6 +33,11 @@ class CallLogReconciliationWorker @AssistedInject constructor(
         val settings = appSettingsRepository.getSettings()
         if (!settings.autoTrackingEnabled) {
             Log.d(TAG, "Skipping reconciliation: auto-tracking is disabled.")
+            return Result.success()
+        }
+
+        if (simInfoProvider.getActiveSims().size >= 2 && !settings.simSelectionPrompted) {
+            Log.d(TAG, "Skipping reconciliation: waiting for user SIM selection.")
             return Result.success()
         }
 

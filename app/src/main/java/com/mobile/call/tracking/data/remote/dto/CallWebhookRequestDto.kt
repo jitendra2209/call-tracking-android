@@ -4,6 +4,7 @@ import com.google.gson.annotations.SerializedName
 import com.mobile.call.tracking.domain.model.CallLog
 import com.mobile.call.tracking.domain.model.CallStatus
 import com.mobile.call.tracking.domain.model.CallType
+import com.mobile.call.tracking.recording.CountryCodeResolver
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -18,6 +19,12 @@ data class CallWebhookRequestDto(
 
     @SerializedName("phone_number")
     val phoneNumber: String?,
+
+    @SerializedName("country_code")
+    val countryCode: String?,
+
+    @SerializedName("user_number")
+    val userNumber: String?,
 
     @SerializedName("contact_name")
     val contactName: String?,
@@ -66,15 +73,24 @@ object WebhookRequestMapper {
     fun toDto(
         call: CallLog,
         refName: String? = null,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        fallbackCountryCode: String? = null,
+        fallbackUserNumber: String? = null
     ): CallWebhookRequestDto {
         val zoned = Instant.ofEpochMilli(call.callTimestamp.coerceAtLeast(0L)).atZone(zoneId)
         val normalizedRefName = refName?.trim()?.takeIf { it.isNotEmpty() }
         val hasRecording = normalizedRefName != null || call.recordingAvailable
+        val resolvedCountryCode = call.countryCode?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackCountryCode?.trim()?.takeIf { it.isNotEmpty() }
+            ?: CountryCodeResolver.resolve(call.phoneNumber)?.countryCode
+        val resolvedUserNumber = call.userNumber?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackUserNumber?.trim()?.takeIf { it.isNotEmpty() }
         return CallWebhookRequestDto(
             event = "call_completed",
             eventId = call.eventId,
             phoneNumber = call.phoneNumber,
+            countryCode = resolvedCountryCode,
+            userNumber = resolvedUserNumber,
             contactName = call.contactName,
             callType = mapCallType(call.callType),
             callStatus = mapCallStatus(call.callStatus),

@@ -1,11 +1,15 @@
 package com.mobile.call.tracking.tracking
 
+import com.mobile.call.tracking.domain.model.AppSettings
 import com.mobile.call.tracking.domain.model.CallLog
 import com.mobile.call.tracking.domain.model.CallStatus
 import com.mobile.call.tracking.domain.model.CallType
 import com.mobile.call.tracking.domain.model.CallWithRecordings
+import com.mobile.call.tracking.domain.model.RecordingMode
 import com.mobile.call.tracking.domain.model.RecordingStatus
+import com.mobile.call.tracking.domain.model.SimSelection
 import com.mobile.call.tracking.domain.model.SyncStatus
+import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.domain.repository.CallLogRepository
 import com.mobile.call.tracking.recording.CallRecordingAutoImporter
 import com.mobile.call.tracking.recording.RecordingDiscoveryResult
@@ -58,13 +62,12 @@ class CallLogImporterTest {
         val locationProvider = FakeCallLocationProvider()
         val recordingAutoImporter = FakeCallRecordingAutoImporter()
         val syncScheduler = FakeCallSyncScheduler()
-        val importer = CallLogImporter(
-            reader,
-            repository,
-            locationProvider,
-            recordingAutoImporter,
-            syncScheduler,
-            dispatcher
+        val importer = createImporter(
+            reader = reader,
+            repository = repository,
+            locationProvider = locationProvider,
+            recordingAutoImporter = recordingAutoImporter,
+            syncScheduler = syncScheduler
         )
         val result = importer.importRecentCalls()
 
@@ -94,13 +97,12 @@ class CallLogImporterTest {
         val locationProvider = FakeCallLocationProvider()
         val recordingAutoImporter = FakeCallRecordingAutoImporter()
         val syncScheduler = FakeCallSyncScheduler()
-        val importer = CallLogImporter(
-            reader,
-            repository,
-            locationProvider,
-            recordingAutoImporter,
-            syncScheduler,
-            dispatcher
+        val importer = createImporter(
+            reader = reader,
+            repository = repository,
+            locationProvider = locationProvider,
+            recordingAutoImporter = recordingAutoImporter,
+            syncScheduler = syncScheduler
         )
         val result = importer.importRecentCalls()
 
@@ -125,13 +127,12 @@ class CallLogImporterTest {
         )
         val recordingAutoImporter = FakeCallRecordingAutoImporter()
         val syncScheduler = FakeCallSyncScheduler()
-        val importer = CallLogImporter(
-            reader,
-            repository,
-            locationProvider,
-            recordingAutoImporter,
-            syncScheduler,
-            dispatcher
+        val importer = createImporter(
+            reader = reader,
+            repository = repository,
+            locationProvider = locationProvider,
+            recordingAutoImporter = recordingAutoImporter,
+            syncScheduler = syncScheduler
         )
 
         val result = importer.importRecentCalls()
@@ -143,6 +144,82 @@ class CallLogImporterTest {
         assertEquals(1, syncScheduler.enqueueCount)
     }
 
+    @Test
+    fun filtersImportedCallsBySelectedSimWhenTwoSimsDetected() = runTest(dispatcher) {
+        val repository = FakeCallLogRepository(emptyList())
+        val reader = FakeCallLogReader(
+            CallLogReadResult.Success(
+                listOf(
+                    sampleCall("evt-sim1", "301", simSlot = 1, userNumber = "+919000000001"),
+                    sampleCall("evt-sim2", "302", simSlot = 2, userNumber = "+919000000002")
+                )
+            )
+        )
+        val dualSims = listOf(
+            SimSlotInfo(1, 10, "8991000000000000001", "Airtel", "Airtel", "+919000000001", "IN"),
+            SimSlotInfo(2, 20, "8991000000000000002", "Jio", "Jio", "+919000000002", "IN")
+        )
+        val settingsRepo = FakeAppSettingsRepository(
+            AppSettings(selectedSim = SimSelection.SIM_1, simSelectionPrompted = true)
+        )
+        val importer = createImporter(
+            reader = reader,
+            repository = repository,
+            settingsRepo = settingsRepo,
+            simInfoProvider = FakeSimInfoProvider(dualSims)
+        )
+
+        val result = importer.importRecentCalls() as CallLogImportResult.Success
+        assertEquals(1, result.importedCount)
+        assertEquals(listOf("evt-sim1"), repository.getAllCalls().map { it.eventId })
+
+        // Case 3: User later switches from SIM 1 to SIM 2 in Settings -> SIM 2 calls now import
+        settingsRepo.updateSimSelection(SimSelection.SIM_2, prompted = true)
+        val switchResult = importer.importRecentCalls() as CallLogImportResult.Success
+        assertEquals(1, switchResult.importedCount)
+        assertEquals(setOf("evt-sim1", "evt-sim2"), repository.getAllCalls().map { it.eventId }.toSet())
+
+        // Verify filter logic for Dashboard/Sync shows only newly selected SIM 2
+        val visibleForSim2 = repository.getAllCalls().filter {
+            settingsRepo.getSettings().selectedSim.matchesSimSlot(it.simSlot)
+        }
+        assertEquals(listOf("evt-sim2"), visibleForSim2.map { it.eventId })
+    }
+
+    @Test
+    fun simMatcherResolvesPhoneAccountsBySubscriptionIccIdAndCustomUserNumber() {
+        val sims = listOf(
+            SimSlotInfo(1, 11, "8991000000000000011", "SIM 1", "Airtel", "+919111111111", "IN"),
+            SimSlotInfo(2, 22, "8991000000000000022", "SIM 2", "Jio", null, "IN")
+        )
+        assertEquals(1, SimMatcher.resolveSimForCall("11", sims, emptyMap())?.slotNumber)
+        assertEquals(2, SimMatcher.resolveSimForCall("8991000000000000022", sims, emptyMap())?.slotNumber)
+        assertEquals(2, SimMatcher.resolveSimForCall("handle-jio", sims, mapOf("handle-jio" to 22))?.slotNumber)
+
+        val settings = AppSettings(sim2CustomNumber = "+919222222222")
+        assertEquals("+919111111111", SimMatcher.resolveUserNumber(1, sims, settings))
+        assertEquals("+919222222222", SimMatcher.resolveUserNumber(2, sims, settings))
+    }
+
+    private fun createImporter(
+        reader: CallLogReader,
+        repository: CallLogRepository,
+        locationProvider: CallLocationProvider = FakeCallLocationProvider(),
+        recordingAutoImporter: CallRecordingAutoImporter = FakeCallRecordingAutoImporter(),
+        syncScheduler: CallSyncScheduler = FakeCallSyncScheduler(),
+        settingsRepo: AppSettingsRepository = FakeAppSettingsRepository(),
+        simInfoProvider: SimInfoProvider = FakeSimInfoProvider()
+    ) = CallLogImporter(
+        callLogReader = reader,
+        callLogRepository = repository,
+        appSettingsRepository = settingsRepo,
+        simInfoProvider = simInfoProvider,
+        callLocationProvider = locationProvider,
+        callRecordingAutoImporter = recordingAutoImporter,
+        callSyncScheduler = syncScheduler,
+        ioDispatcher = dispatcher
+    )
+
     private fun sampleCall(
         eventId: String,
         systemCallLogId: String?,
@@ -150,7 +227,9 @@ class CallLogImporterTest {
         durationSeconds: Long = 25L,
         callTimestamp: Long = 1_700_000_000_000L,
         recordingStatus: RecordingStatus = RecordingStatus.NONE,
-        createdAt: Long = 1_700_000_000_000L
+        createdAt: Long = 1_700_000_000_000L,
+        simSlot: Int? = null,
+        userNumber: String? = null
     ) = CallLog(
         eventId = eventId,
         systemCallLogId = systemCallLogId,
@@ -161,7 +240,10 @@ class CallLogImporterTest {
         callTimestamp = callTimestamp,
         durationSeconds = durationSeconds,
         recordingStatus = recordingStatus,
-        createdAt = createdAt
+        createdAt = createdAt,
+        countryCode = "1",
+        userNumber = userNumber,
+        simSlot = simSlot
     )
 
     private class FakeCallLogReader(
@@ -260,5 +342,47 @@ class CallLogImporterTest {
         override fun enqueuePendingSync() {
             enqueueCount++
         }
+    }
+
+    private class FakeAppSettingsRepository(
+        initial: AppSettings = AppSettings()
+    ) : AppSettingsRepository {
+        private val flow = MutableStateFlow(initial)
+        override fun observeSettings(): Flow<AppSettings> = flow
+        override suspend fun getSettings(): AppSettings = flow.value
+        override suspend fun saveSettings(settings: AppSettings) {
+            flow.value = settings
+        }
+        override suspend fun updateAutoTrackingEnabled(enabled: Boolean) = Unit
+        override suspend fun updateRecordingMode(mode: RecordingMode) = Unit
+        override suspend fun updateRecordingUploadEnabled(enabled: Boolean) = Unit
+        override suspend fun updateLocationTrackingEnabled(enabled: Boolean) = Unit
+        override suspend fun updateSimSelection(selectedSim: SimSelection, prompted: Boolean) {
+            flow.value = flow.value.copy(selectedSim = selectedSim, simSelectionPrompted = prompted)
+        }
+        override suspend fun updateSimCustomNumbers(sim1Number: String?, sim2Number: String?) {
+            flow.value = flow.value.copy(
+                sim1CustomNumber = sim1Number,
+                sim2CustomNumber = sim2Number
+            )
+        }
+    }
+
+    private class FakeSimInfoProvider(
+        private val sims: List<SimSlotInfo> = emptyList()
+    ) : SimInfoProvider {
+        override fun getActiveSims(): List<SimSlotInfo> = sims
+        override fun getPhoneAccountToSubscriptionMap(): Map<String, Int> = emptyMap()
+        override fun resolveSimForCall(
+            phoneAccountId: String?,
+            activeSims: List<SimSlotInfo>,
+            phoneAccountToSubMap: Map<String, Int>
+        ): SimSlotInfo? = SimMatcher.resolveSimForCall(phoneAccountId, activeSims, phoneAccountToSubMap)
+        override fun resolveUserNumber(
+            simSlot: Int?,
+            activeSims: List<SimSlotInfo>,
+            settings: AppSettings
+        ): String? = SimMatcher.resolveUserNumber(simSlot, activeSims, settings)
+        override fun defaultCountryIso(activeSims: List<SimSlotInfo>): String = "IN"
     }
 }

@@ -17,6 +17,7 @@ import com.mobile.call.tracking.domain.model.CallType
 import com.mobile.call.tracking.domain.model.Recording
 import com.mobile.call.tracking.domain.model.RecordingSource
 import com.mobile.call.tracking.domain.model.RecordingStatus
+import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.domain.repository.CallLogRepository
 import com.mobile.call.tracking.domain.repository.RecordingRepository
 import com.mobile.call.tracking.tracking.SyncStatusStore
@@ -66,6 +67,7 @@ fun interface CallRecordingAutoImporter {
 class RecordingDiscoveryManager @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val callLogRepository: CallLogRepository,
+    private val appSettingsRepository: AppSettingsRepository,
     private val recordingRepository: RecordingRepository,
     private val recordingFileStorage: RecordingFileStorage,
     private val recordingManager: RecordingManager,
@@ -141,12 +143,14 @@ class RecordingDiscoveryManager @Inject constructor(
 
             try {
                 val candidates = collectCandidates(canQueryMediaStore, authorizedTreeUri)
+                val settings = appSettingsRepository.getSettings()
 
                 val existingCalls: List<CallLog> = callLogRepository.getAllCalls()
                 val availableCalls = existingCalls.filter { call ->
                     (call.callType == CallType.INCOMING || call.callType == CallType.OUTGOING) &&
                         call.durationSeconds > 0L &&
                         call.recordingStatus == RecordingStatus.NONE &&
+                        settings.selectedSim.matchesSimSlot(call.simSlot) &&
                         recordingRepository.getRecordingsForCall(call.eventId).isEmpty()
                 }.toMutableList()
 
@@ -215,12 +219,14 @@ class RecordingDiscoveryManager @Inject constructor(
             try {
                 val now = System.currentTimeMillis()
                 val recentWindowStart = now - AUTO_IMPORT_LOOKBACK_MS
+                val settings = appSettingsRepository.getSettings()
                 val allCalls = callLogRepository.getAllCalls()
                 val recentCalls = allCalls.filter { it.callTimestamp >= recentWindowStart }
                 val eligibleCalls = recentCalls.filter { call ->
                     (call.callType == CallType.INCOMING || call.callType == CallType.OUTGOING) &&
                         call.durationSeconds > 0L &&
                         call.recordingStatus == RecordingStatus.NONE &&
+                        settings.selectedSim.matchesSimSlot(call.simSlot) &&
                         recordingRepository.getRecordingsForCall(call.eventId).isEmpty()
                 }.toMutableList()
 

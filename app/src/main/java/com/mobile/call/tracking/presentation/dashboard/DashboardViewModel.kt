@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.mobile.call.tracking.domain.model.DashboardStats
 import com.mobile.call.tracking.domain.model.DashboardStatsCalculator
 import com.mobile.call.tracking.domain.model.DateRangeFilter
+import com.mobile.call.tracking.domain.model.SimSelection
+import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.domain.repository.CallLogRepository
 import com.mobile.call.tracking.tracking.CallTrackingManager
 import com.mobile.call.tracking.tracking.TrackingStatus
@@ -29,6 +31,7 @@ data class DashboardUiState(
 @HiltViewModel
 class DashboardViewModel @Inject constructor(
     callLogRepository: CallLogRepository,
+    appSettingsRepository: AppSettingsRepository,
     private val callTrackingManager: CallTrackingManager,
     private val callLocationProvider: CallLocationProvider
 ) : ViewModel() {
@@ -38,13 +41,19 @@ class DashboardViewModel @Inject constructor(
 
     val uiState: StateFlow<DashboardUiState> = combine(
         callLogRepository.observeAllCalls(),
+        appSettingsRepository.observeSettings(),
         callTrackingManager.trackingStatus,
         locationPermissionState,
         selectedDateRangeState
-    ) { calls, tracking, hasLocation, dateRange ->
+    ) { calls, settings, tracking, hasLocation, dateRange ->
+        val visibleCalls = if (settings.selectedSim != SimSelection.BOTH) {
+            calls.filter { settings.selectedSim.matchesSimSlot(it.simSlot) }
+        } else {
+            calls
+        }
         DashboardUiState(
             stats = DashboardStatsCalculator.calculate(
-                calls = calls,
+                calls = visibleCalls,
                 dateRange = dateRange
             ),
             selectedDateRange = dateRange,

@@ -8,5 +8,9 @@ data class AppSettings(
     val recordingMode: RecordingMode = RecordingMode.MANUAL,
     val recordingUploadEnabled: Boolean = true,
     val autoTrackingEnabled: Boolean = true,
-    val locationTrackingEnabled: Boolean = true
+    val locationTrackingEnabled: Boolean = true,
+    val selectedSim: SimSelection = SimSelection.BOTH,
+    val simSelectionPrompted: Boolean = false,
+    val sim1CustomNumber: String? = null,
+    val sim2CustomNumber: String? = null
 )

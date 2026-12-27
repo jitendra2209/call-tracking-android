@@ -137,8 +137,9 @@ fun CallRecordCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val simLabel = call.simSlot?.let { "SIM $it • " }.orEmpty()
                     Text(
-                        text = "${visual.label} • $formattedDate",
+                        text = "${visual.label} • $simLabel$formattedDate",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

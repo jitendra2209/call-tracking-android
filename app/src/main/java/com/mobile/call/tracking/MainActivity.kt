@@ -81,6 +81,8 @@ class MainActivity : ComponentActivity() {
     private fun requestMissingStartupPermissions() {
         val requiredPermissions = listOf(
             Manifest.permission.READ_CALL_LOG,
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.READ_PHONE_NUMBERS,
             recordingDiscoveryManager.requiredAudioPermission(),
             Manifest.permission.ACCESS_COARSE_LOCATION,
             Manifest.permission.ACCESS_FINE_LOCATION

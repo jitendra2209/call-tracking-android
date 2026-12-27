@@ -21,6 +21,7 @@ import javax.inject.Singleton
 
 data class TrackingStatus(
     val hasCallLogPermission: Boolean = false,
+    val hasPhoneStatePermission: Boolean = false,
     val isAutoTrackingEnabled: Boolean = true,
     val isObserverRegistered: Boolean = false,
     val isReconciling: Boolean = false,
@@ -36,6 +37,7 @@ data class TrackingStatus(
 class CallTrackingManager @Inject constructor(
     private val permissionManager: CallLogPermissionManager,
     private val appSettingsRepository: AppSettingsRepository,
+    private val simInfoProvider: SimInfoProvider,
     private val callLogImporter: CallLogImporter,
     private val observerRegistrar: CallLogObserverRegistrar,
     private val workScheduler: CallLogWorkScheduler,
@@ -50,6 +52,7 @@ class CallTrackingManager @Inject constructor(
     private val _trackingStatus = MutableStateFlow(
         TrackingStatus(
             hasCallLogPermission = permissionManager.hasCallLogPermission(),
+            hasPhoneStatePermission = permissionManager.hasPhoneStatePermission(),
             lastSuccessfulSyncMillis = syncStatusStore.lastSyncTimeMillis.value
         )
     )
@@ -75,8 +78,9 @@ class CallTrackingManager @Inject constructor(
     override fun onStart(owner: LifecycleOwner) {
         val granted = permissionManager.refreshPermissionStatus()
         if (granted && _trackingStatus.value.isAutoTrackingEnabled) {
-            startTrackingIfPermitted()
             applicationScope.launch {
+                if (isSimSelectionPending()) return@launch
+                startTrackingIfPermitted()
                 reconcileNow(reason = "app_foreground")
             }
         }
@@ -85,13 +89,21 @@ class CallTrackingManager @Inject constructor(
     fun onPermissionChanged() {
         val granted = permissionManager.refreshPermissionStatus()
         if (granted && _trackingStatus.value.isAutoTrackingEnabled) {
-            startTrackingIfPermitted()
             applicationScope.launch {
+                if (isSimSelectionPending()) return@launch
+                startTrackingIfPermitted()
                 reconcileNow(reason = "permission_granted")
             }
         } else if (!granted) {
             stopTracking()
         }
+    }
+
+    suspend fun isSimSelectionPending(): Boolean {
+        if (!permissionManager.hasPhoneStatePermission()) return false
+        val activeSims = simInfoProvider.getActiveSims()
+        if (activeSims.size < 2) return false
+        return !appSettingsRepository.getSettings().simSelectionPrompted
     }
 
     suspend fun setAutoTrackingEnabled(enabled: Boolean) {
@@ -184,20 +196,26 @@ class CallTrackingManager @Inject constructor(
         applicationScope.launch {
             combine(
                 permissionManager.isCallLogPermissionGranted,
+                permissionManager.isPhoneStatePermissionGranted,
                 appSettingsRepository.observeSettings()
-            ) { hasPermission, settings ->
-                hasPermission to settings.autoTrackingEnabled
-            }.collect { (hasPermission, autoTrackingEnabled) ->
+            ) { hasPermission, hasPhoneState, settings ->
+                Triple(hasPermission, hasPhoneState, settings)
+            }.collect { (hasPermission, hasPhoneState, settings) ->
                 _trackingStatus.update {
                     it.copy(
                         hasCallLogPermission = hasPermission,
-                        isAutoTrackingEnabled = autoTrackingEnabled
+                        hasPhoneStatePermission = hasPhoneState,
+                        isAutoTrackingEnabled = settings.autoTrackingEnabled
                     )
                 }
 
-                if (hasPermission && autoTrackingEnabled) {
+                val waitingSimChoice = hasPhoneState &&
+                    simInfoProvider.getActiveSims().size >= 2 &&
+                    !settings.simSelectionPrompted
+
+                if (hasPermission && settings.autoTrackingEnabled && !waitingSimChoice) {
                     startTrackingIfPermitted()
-                } else {
+                } else if (!hasPermission || !settings.autoTrackingEnabled) {
                     stopTracking()
                 }
             }

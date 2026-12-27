@@ -2,7 +2,9 @@ package com.mobile.call.tracking.tracking
 
 import com.mobile.call.tracking.core.di.IoDispatcher
 import com.mobile.call.tracking.domain.model.CallLog
+import com.mobile.call.tracking.domain.model.SimSelection
 import com.mobile.call.tracking.domain.model.SyncStatus
+import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.domain.repository.CallLogRepository
 import com.mobile.call.tracking.recording.CallRecordingAutoImporter
 import com.mobile.call.tracking.tracking.location.CallLocationProvider
@@ -38,6 +40,8 @@ sealed interface CallLogImportResult {
 class CallLogImporter @Inject constructor(
     private val callLogReader: CallLogReader,
     private val callLogRepository: CallLogRepository,
+    private val appSettingsRepository: AppSettingsRepository,
+    private val simInfoProvider: SimInfoProvider,
     private val callLocationProvider: CallLocationProvider,
     private val callRecordingAutoImporter: CallRecordingAutoImporter,
     private val callSyncScheduler: CallSyncScheduler,
@@ -68,12 +72,22 @@ class CallLogImporter @Inject constructor(
 
     private suspend fun reconcileCalls(readCalls: List<CallLog>): CallLogImportResult =
         withContext(ioDispatcher) {
-            val seenSystemIds = HashSet<String>(readCalls.size)
+            val settings = appSettingsRepository.getSettings()
+            val activeSims = simInfoProvider.getActiveSims()
+            val enforceSimFilter = activeSims.size >= 2 && settings.selectedSim != SimSelection.BOTH
+            val allowUnknownSlot = !readCalls.any { it.simSlot != null }
+            val filteredCalls = if (enforceSimFilter) {
+                readCalls.filter { settings.selectedSim.matchesSimSlot(it.simSlot, allowUnknownSlot) }
+            } else {
+                readCalls
+            }
+
+            val seenSystemIds = HashSet<String>(filteredCalls.size)
             val newCalls = mutableListOf<CallLog>()
             val changedCallCandidates = mutableListOf<CallLog>()
             var updatedCount = 0
 
-            for (incoming in readCalls) {
+            for (incoming in filteredCalls) {
                 val sysId = incoming.systemCallLogId
                 if (sysId != null) {
                     if (!seenSystemIds.add(sysId)) continue
@@ -134,7 +148,7 @@ class CallLogImporter @Inject constructor(
             CallLogImportResult.Success(
                 importedCount = newCalls.size,
                 updatedCount = updatedCount,
-                totalReadCount = readCalls.size,
+                totalReadCount = filteredCalls.size,
                 syncedAtMillis = System.currentTimeMillis()
             )
         }
@@ -149,7 +163,10 @@ class CallLogImporter @Inject constructor(
                 existing.callType != incoming.callType ||
                 existing.callStatus != incoming.callStatus ||
                 existing.callTimestamp != incoming.callTimestamp ||
-                existing.durationSeconds != incoming.durationSeconds
+                existing.durationSeconds != incoming.durationSeconds ||
+                existing.countryCode != incoming.countryCode ||
+                existing.userNumber != incoming.userNumber ||
+                existing.simSlot != incoming.simSlot
 
         if (!hasMetadataChanged) return null
 
@@ -161,6 +178,9 @@ class CallLogImporter @Inject constructor(
             callStatus = incoming.callStatus,
             callTimestamp = incoming.callTimestamp,
             durationSeconds = incoming.durationSeconds,
+            countryCode = incoming.countryCode,
+            userNumber = incoming.userNumber,
+            simSlot = incoming.simSlot,
             synced = false,
             syncStatus = SyncStatus.PENDING,
             syncError = null

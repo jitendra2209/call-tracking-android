@@ -77,3 +77,20 @@ enum class SyncStatus {
             entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: PENDING
     }
 }
+
+enum class SimSelection {
+    BOTH,
+    SIM_1,
+    SIM_2;
+
+    fun matchesSimSlot(simSlot: Int?, allowUnknownSlot: Boolean = true): Boolean = when (this) {
+        BOTH -> true
+        SIM_1 -> if (simSlot == null) allowUnknownSlot else simSlot == 1
+        SIM_2 -> if (simSlot == null) allowUnknownSlot else simSlot == 2
+    }
+
+    companion object {
+        fun fromStorageValue(value: String?): SimSelection =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: BOTH
+    }
+}

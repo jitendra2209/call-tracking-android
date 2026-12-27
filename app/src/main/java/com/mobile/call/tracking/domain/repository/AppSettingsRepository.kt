@@ -2,6 +2,7 @@ package com.mobile.call.tracking.domain.repository
 
 import com.mobile.call.tracking.domain.model.AppSettings
 import com.mobile.call.tracking.domain.model.RecordingMode
+import com.mobile.call.tracking.domain.model.SimSelection
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -22,4 +23,8 @@ interface AppSettingsRepository {
     suspend fun updateRecordingUploadEnabled(enabled: Boolean)
 
     suspend fun updateLocationTrackingEnabled(enabled: Boolean)
+
+    suspend fun updateSimSelection(selectedSim: SimSelection, prompted: Boolean = true)
+
+    suspend fun updateSimCustomNumbers(sim1Number: String?, sim2Number: String?)
 }

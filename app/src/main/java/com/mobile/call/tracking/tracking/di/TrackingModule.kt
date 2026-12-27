@@ -2,8 +2,10 @@ package com.mobile.call.tracking.tracking.di
 
 import com.mobile.call.tracking.tracking.AndroidCallLogObserverRegistrar
 import com.mobile.call.tracking.tracking.AndroidCallLogReader
+import com.mobile.call.tracking.tracking.AndroidSimInfoProvider
 import com.mobile.call.tracking.tracking.CallLogObserverRegistrar
 import com.mobile.call.tracking.tracking.CallLogReader
+import com.mobile.call.tracking.tracking.SimInfoProvider
 import com.mobile.call.tracking.tracking.SyncStatusStore
 import com.mobile.call.tracking.tracking.WebhookSyncRecorder
 import com.mobile.call.tracking.tracking.location.AndroidCallLocationProvider
@@ -58,4 +60,10 @@ abstract class TrackingModule {
     abstract fun bindWebhookSyncRecorder(
         impl: SyncStatusStore
     ): WebhookSyncRecorder
+
+    @Binds
+    @Singleton
+    abstract fun bindSimInfoProvider(
+        impl: AndroidSimInfoProvider
+    ): SimInfoProvider
 }

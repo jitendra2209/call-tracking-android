@@ -29,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -38,6 +40,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.mobile.call.tracking.presentation.components.SimSelectionDialog
 import com.mobile.call.tracking.presentation.components.TwoTabCallPickerDialog
 import com.mobile.call.tracking.presentation.dashboard.DashboardScreen
 import com.mobile.call.tracking.presentation.details.CallDetailsScreen
@@ -69,13 +72,27 @@ private enum class TopLevelDestination(
 fun CallTrackerApp(
     sharedAudioUri: Uri? = null,
     onSharedUriConsumed: () -> Unit = {},
-    shareImportViewModel: ShareImportViewModel = hiltViewModel()
+    shareImportViewModel: ShareImportViewModel = hiltViewModel(),
+    simSelectionViewModel: SimSelectionViewModel = hiltViewModel()
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     val shareUiState by shareImportViewModel.uiState.collectAsStateWithLifecycle()
+    val simUiState by simSelectionViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        simSelectionViewModel.refreshSims()
+    }
+
+    if (simUiState.shouldShowDialog) {
+        SimSelectionDialog(
+            activeSims = simUiState.activeSims,
+            initialSelection = simUiState.currentSelection,
+            onConfirm = simSelectionViewModel::confirmSimSelection
+        )
+    }
 
     LaunchedEffect(sharedAudioUri) {
         if (sharedAudioUri != null) {

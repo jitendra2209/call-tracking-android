@@ -14,10 +14,21 @@ object RecordingFileNaming {
     private val TIMESTAMP_FORMATTER: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.US)
 
-    fun normalizePhoneForFileName(phoneNumber: String?): String {
+    fun normalizePhoneForFileName(
+        phoneNumber: String?,
+        countryCode: String? = null,
+        countryIso: String? = null
+    ): String {
+        val resolved = CountryCodeResolver.resolve(
+            phoneNumber = phoneNumber,
+            countryIsoHint = countryIso,
+            explicitCountryCode = countryCode
+        )
+        if (resolved != null) {
+            return resolved.internationalDigits
+        }
         val digits = phoneNumber?.filter(Char::isDigit).orEmpty()
-        if (digits.isEmpty()) return "unknown"
-        return if (digits.length > 10) digits.takeLast(10) else digits
+        return if (digits.isEmpty()) "unknown" else digits
     }
 
     fun resolveExtension(mimeType: String?, filePath: String? = null): String {
@@ -56,9 +67,15 @@ object RecordingFileNaming {
         mimeType: String?,
         filePath: String? = null,
         uniqueSuffix: String? = null,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        countryCode: String? = null,
+        countryIso: String? = null
     ): String {
-        val safeNumber = normalizePhoneForFileName(phoneNumber)
+        val safeNumber = normalizePhoneForFileName(
+            phoneNumber = phoneNumber,
+            countryCode = countryCode,
+            countryIso = countryIso
+        )
         val safeTimestamp = timestampMillis.coerceAtLeast(0L)
         val formattedTime = Instant.ofEpochMilli(safeTimestamp)
             .atZone(zoneId)

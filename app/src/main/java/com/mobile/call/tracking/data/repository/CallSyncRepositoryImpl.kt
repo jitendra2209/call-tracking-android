@@ -12,6 +12,7 @@ import com.mobile.call.tracking.data.remote.api.CallWebhookApi
 import com.mobile.call.tracking.data.remote.dto.WebhookRequestMapper
 import com.mobile.call.tracking.domain.model.CallLog
 import com.mobile.call.tracking.domain.model.Recording
+import com.mobile.call.tracking.domain.model.SimSelection
 import com.mobile.call.tracking.domain.model.SyncStatus
 import com.mobile.call.tracking.domain.model.SyncSummary
 import com.mobile.call.tracking.domain.repository.AppSettingsRepository
@@ -19,9 +20,12 @@ import com.mobile.call.tracking.domain.repository.CallSyncRepository
 import com.mobile.call.tracking.domain.repository.SyncBatchResult
 import com.mobile.call.tracking.domain.repository.SyncExecutionState
 import com.mobile.call.tracking.recording.AudioUploadPreparer
+import com.mobile.call.tracking.recording.CountryCodeResolver
 import com.mobile.call.tracking.recording.RecordingFileNaming
 import com.mobile.call.tracking.recording.RecordingUploadValidationResult
 import com.mobile.call.tracking.recording.RecordingUploadValidator
+import com.mobile.call.tracking.tracking.SimInfoProvider
+import com.mobile.call.tracking.tracking.SimSlotInfo
 import com.mobile.call.tracking.tracking.WebhookSyncRecorder
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +54,7 @@ class CallSyncRepositoryImpl @Inject constructor(
     private val webhookApi: CallWebhookApi,
     private val uploadValidator: RecordingUploadValidator,
     private val audioUploadPreparer: AudioUploadPreparer,
+    private val simInfoProvider: SimInfoProvider,
     private val webhookSyncRecorder: WebhookSyncRecorder,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : CallSyncRepository {
@@ -100,10 +105,34 @@ class CallSyncRepositoryImpl @Inject constructor(
         pendingRecordings: List<Recording>
     ): SyncBatchResult {
         val settings = appSettingsRepository.getSettings()
-        val uploadRecordings = settings.recordingUploadEnabled
-        val totalWorkItems = pendingCalls.size + if (uploadRecordings) pendingRecordings.size else 0
+        val activeSims = simInfoProvider.getActiveSims()
+        val enforceSimFilter = settings.selectedSim != SimSelection.BOTH
+        val eligibleCalls = if (enforceSimFilter) {
+            pendingCalls.filter { settings.selectedSim.matchesSimSlot(it.simSlot) }
+        } else {
+            pendingCalls
+        }
+        val parentCallsByEventId = mutableMapOf<String, CallLog?>()
+        val eligibleRecordings = mutableListOf<Recording>()
+        for (recording in pendingRecordings) {
+            val parentEventId = recording.callEventId ?: continue
+            val parentCall = if (parentCallsByEventId.containsKey(parentEventId)) {
+                parentCallsByEventId[parentEventId]
+            } else {
+                callLogDao.getByEventId(parentEventId)?.toDomain().also {
+                    parentCallsByEventId[parentEventId] = it
+                }
+            }
+            if (parentCall == null || !enforceSimFilter || settings.selectedSim.matchesSimSlot(parentCall.simSlot)) {
+                eligibleRecordings.add(recording)
+            }
+        }
+        val defaultCountryIso = simInfoProvider.defaultCountryIso(activeSims)
 
-        if (pendingCalls.isEmpty() && pendingRecordings.isEmpty()) {
+        val uploadRecordings = settings.recordingUploadEnabled
+        val totalWorkItems = eligibleCalls.size + if (uploadRecordings) eligibleRecordings.size else 0
+
+        if (eligibleCalls.isEmpty() && eligibleRecordings.isEmpty()) {
             val result = SyncBatchResult(summaryMessage = "Everything is already synced.")
             _syncExecutionState.value = SyncExecutionState(
                 isSyncing = false,
@@ -131,17 +160,17 @@ class CallSyncRepositoryImpl @Inject constructor(
         var skippedConsent = 0
         var retryableFailures = 0
 
-        val pendingCallEventIds = pendingCalls.mapTo(HashSet(pendingCalls.size)) { it.eventId }
+        val pendingCallEventIds = eligibleCalls.mapTo(HashSet(eligibleCalls.size)) { it.eventId }
         val uploadedRefNamesByCall = mutableMapOf<String, String>()
 
         // Phase 1: Upload pending audio files via multipart API (only with explicit consent)
         // so that the resulting ref_name can be sent with the call webhook in Phase 2.
         if (!uploadRecordings) {
-            skippedConsent = pendingRecordings.size
+            skippedConsent = eligibleRecordings.size
         } else {
-            for (recording in pendingRecordings) {
+            for (recording in eligibleRecordings) {
                 val parentEventId = recording.callEventId ?: continue
-                val parentCall = callLogDao.getByEventId(parentEventId)?.toDomain()
+                val parentCall = parentCallsByEventId[parentEventId]
                 if (parentCall == null) {
                     recordingDao.updateRecordingSyncState(
                         recordingId = recording.recordingId,
@@ -156,7 +185,11 @@ class CallSyncRepositoryImpl @Inject constructor(
                     continue
                 }
 
-                val uploadOutcome = uploadRecordingToAudioApi(parentCall, recording)
+                val uploadOutcome = uploadRecordingToAudioApi(
+                    call = parentCall,
+                    recording = recording,
+                    defaultCountryIso = defaultCountryIso
+                )
                 if (uploadOutcome.succeeded && uploadOutcome.refName != null) {
                     recordingsSynced++
                     uploadedRefNamesByCall[parentEventId] = uploadOutcome.refName
@@ -166,7 +199,9 @@ class CallSyncRepositoryImpl @Inject constructor(
                     if (parentEventId !in pendingCallEventIds) {
                         val webhookOutcome = syncCallMetadata(
                             call = parentCall,
-                            refName = uploadOutcome.refName
+                            refName = uploadOutcome.refName,
+                            activeSims = activeSims,
+                            defaultCountryIso = defaultCountryIso
                         )
                         if (!webhookOutcome.succeeded) {
                             metadataFailed++
@@ -185,9 +220,14 @@ class CallSyncRepositoryImpl @Inject constructor(
         }
 
         // Phase 2: Sync pending call metadata to the call webhook with ref_name when available
-        for (call in pendingCalls) {
+        for (call in eligibleCalls) {
             val refName = uploadedRefNamesByCall[call.eventId] ?: resolveSyncedRefName(call.eventId)
-            val outcome = syncCallMetadata(call = call, refName = refName)
+            val outcome = syncCallMetadata(
+                call = call,
+                refName = refName,
+                activeSims = activeSims,
+                defaultCountryIso = defaultCountryIso
+            )
             if (outcome.succeeded) {
                 metadataSynced++
             } else {
@@ -241,7 +281,9 @@ class CallSyncRepositoryImpl @Inject constructor(
 
     private suspend fun syncCallMetadata(
         call: CallLog,
-        refName: String?
+        refName: String?,
+        activeSims: List<SimSlotInfo>,
+        defaultCountryIso: String
     ): ItemSyncOutcome {
         val attemptAt = System.currentTimeMillis()
         callLogDao.updateMetadataSyncState(
@@ -253,7 +295,16 @@ class CallSyncRepositoryImpl @Inject constructor(
         )
 
         return try {
-            val dto = WebhookRequestMapper.toDto(call = call, refName = refName)
+            val settings = appSettingsRepository.getSettings()
+            val fallbackUserNumber = simInfoProvider.resolveUserNumber(call.simSlot, activeSims, settings)
+            val fallbackCountryCode = CountryCodeResolver.resolve(call.phoneNumber, defaultCountryIso)?.countryCode
+                ?: CountryCodeResolver.resolveDefaultCountryCode(defaultCountryIso)
+            val dto = WebhookRequestMapper.toDto(
+                call = call,
+                refName = refName,
+                fallbackCountryCode = fallbackCountryCode,
+                fallbackUserNumber = fallbackUserNumber
+            )
             val response = webhookApi.sendCallEvent(dto)
             val body = response.body()
 
@@ -330,15 +381,30 @@ class CallSyncRepositoryImpl @Inject constructor(
 
     private suspend fun uploadRecordingToAudioApi(
         call: CallLog,
-        recording: Recording
+        recording: Recording,
+        defaultCountryIso: String
     ): RecordingUploadOutcome {
-        val fileName = recording.recordingFileName?.takeIf { it.isNotBlank() }
-            ?: RecordingFileNaming.generateFileName(
+        val effectiveCountryCode = call.countryCode?.trim()?.takeIf { it.isNotEmpty() }
+            ?: CountryCodeResolver.resolve(call.phoneNumber, defaultCountryIso)?.countryCode
+            ?: CountryCodeResolver.resolveDefaultCountryCode(defaultCountryIso)
+        val expectedPrefix = RecordingFileNaming.normalizePhoneForFileName(
+            phoneNumber = call.phoneNumber,
+            countryCode = effectiveCountryCode,
+            countryIso = defaultCountryIso
+        )
+        val existingName = recording.recordingFileName?.takeIf { it.isNotBlank() }
+        val fileName = if (existingName != null && existingName.startsWith("${expectedPrefix}_")) {
+            existingName
+        } else {
+            RecordingFileNaming.generateFileName(
                 phoneNumber = call.phoneNumber,
                 timestampMillis = call.callTimestamp,
                 mimeType = recording.mimeType,
-                filePath = recording.filePath
+                filePath = recording.filePath,
+                countryCode = effectiveCountryCode,
+                countryIso = defaultCountryIso
             )
+        }
 
         recordingDao.updateRecordingSyncState(
             recordingId = recording.recordingId,

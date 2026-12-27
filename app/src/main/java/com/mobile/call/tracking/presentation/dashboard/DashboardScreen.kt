@@ -206,6 +206,17 @@ fun DashboardContent(
                 }
             }
 
+            if (!uiState.trackingStatus.hasPhoneStatePermission) {
+                item {
+                    PermissionWarningCard(
+                        icon = Icons.Default.PhoneDisabled,
+                        title = "Phone & SIM Permission Required",
+                        message = "Tap to open app settings and allow Phone access for Dual-SIM detection and your user number.",
+                        onClick = onOpenAppSettings
+                    )
+                }
+            }
+
             if (!uiState.hasLocationPermission) {
                 item {
                     PermissionWarningCard(

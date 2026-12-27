@@ -12,6 +12,7 @@ import com.mobile.call.tracking.domain.model.CallLog
 import com.mobile.call.tracking.domain.model.CallType
 import com.mobile.call.tracking.domain.model.Recording
 import com.mobile.call.tracking.domain.model.RecordingMode
+import com.mobile.call.tracking.domain.model.SimSelection
 import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.domain.repository.CallLogRepository
 import com.mobile.call.tracking.domain.repository.RecordingRepository
@@ -26,6 +27,8 @@ import com.mobile.call.tracking.recording.RecordingStorageStats
 import com.mobile.call.tracking.recording.importer.RecordingImportManager
 import com.mobile.call.tracking.recording.importer.RecordingImportResult
 import com.mobile.call.tracking.tracking.CallTrackingManager
+import com.mobile.call.tracking.tracking.SimInfoProvider
+import com.mobile.call.tracking.tracking.SimSlotInfo
 import com.mobile.call.tracking.tracking.SyncStatusStore
 import com.mobile.call.tracking.tracking.TrackingStatus
 import com.mobile.call.tracking.tracking.location.CallLocationProvider
@@ -65,7 +68,8 @@ data class SettingsUiState(
     val recentCallsForImport: List<CallLog> = emptyList(),
     val isScanningOrImporting: Boolean = false,
     val recordingStatusMessage: String? = null,
-    val appVersionName: String = "1.0"
+    val appVersionName: String = "1.0",
+    val activeSims: List<SimSlotInfo> = emptyList()
 )
 
 @HiltViewModel
@@ -75,6 +79,7 @@ class SettingsViewModel @Inject constructor(
     callLogRepository: CallLogRepository,
     recordingRepository: RecordingRepository,
     private val callTrackingManager: CallTrackingManager,
+    private val simInfoProvider: SimInfoProvider,
     private val recordingManager: RecordingManager,
     private val recordingDiscoveryManager: RecordingDiscoveryManager,
     private val recordingImportManager: RecordingImportManager,
@@ -176,13 +181,34 @@ class SettingsViewModel @Inject constructor(
             },
             isScanningOrImporting = busy,
             recordingStatusMessage = message,
-            appVersionName = appVersionName
+            appVersionName = appVersionName,
+            activeSims = if (base.trackingStatus.hasPhoneStatePermission) {
+                simInfoProvider.getActiveSims()
+            } else {
+                emptyList()
+            }
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = SettingsUiState(appVersionName = appVersionName)
     )
+
+    fun setSimSelection(selection: SimSelection) {
+        viewModelScope.launch {
+            appSettingsRepository.updateSimSelection(selection, prompted = true)
+            callTrackingManager.reconcileNow(reason = "sim_changed")
+            callSyncScheduler.enqueuePendingSync()
+        }
+    }
+
+    fun saveSimCustomNumbers(sim1Number: String?, sim2Number: String?) {
+        viewModelScope.launch {
+            appSettingsRepository.updateSimCustomNumbers(sim1Number, sim2Number)
+            recordingStatusMessage.value = "Updated user mobile number(s)."
+            callTrackingManager.reconcileNow(reason = "user_number_updated")
+        }
+    }
 
     fun refreshPermissions() {
         callTrackingManager.onPermissionChanged()

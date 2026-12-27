@@ -8,6 +8,8 @@ import com.mobile.call.tracking.domain.model.CallLog
 import com.mobile.call.tracking.domain.model.CallStatus
 import com.mobile.call.tracking.domain.model.CallType
 import com.mobile.call.tracking.domain.model.RecordingStatus
+import com.mobile.call.tracking.domain.repository.AppSettingsRepository
+import com.mobile.call.tracking.recording.CountryCodeResolver
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -46,6 +48,8 @@ interface CallLogReader {
 class AndroidCallLogReader @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val permissionManager: CallLogPermissionManager,
+    private val simInfoProvider: SimInfoProvider,
+    private val appSettingsRepository: AppSettingsRepository,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : CallLogReader {
 
@@ -81,6 +85,11 @@ class AndroidCallLogReader @Inject constructor(
             }
 
             try {
+                val activeSims = simInfoProvider.getActiveSims()
+                val phoneAccountMap = simInfoProvider.getPhoneAccountToSubscriptionMap()
+                val settings = appSettingsRepository.getSettings()
+                val defaultIso = simInfoProvider.defaultCountryIso(activeSims)
+
                 val results = mutableListOf<CallLog>()
                 val nowMillis = System.currentTimeMillis()
                 context.contentResolver.query(
@@ -96,6 +105,8 @@ class AndroidCallLogReader @Inject constructor(
                     val typeIndex = cursor.getColumnIndex(AndroidCallLog.Calls.TYPE)
                     val dateIndex = cursor.getColumnIndex(AndroidCallLog.Calls.DATE)
                     val durationIndex = cursor.getColumnIndex(AndroidCallLog.Calls.DURATION)
+                    val accountIdIndex = cursor.getColumnIndex(AndroidCallLog.Calls.PHONE_ACCOUNT_ID)
+                    val countryIsoIndex = cursor.getColumnIndex(AndroidCallLog.Calls.COUNTRY_ISO)
 
                     while (cursor.moveToNext() && results.size < limit) {
                         val systemId = if (idIndex >= 0) cursor.getString(idIndex) else null
@@ -104,6 +115,22 @@ class AndroidCallLogReader @Inject constructor(
                         val systemType = if (typeIndex >= 0) cursor.getInt(typeIndex) else -1
                         val timestamp = if (dateIndex >= 0) cursor.getLong(dateIndex) else 0L
                         val duration = if (durationIndex >= 0) cursor.getLong(durationIndex) else 0L
+                        val phoneAccountId = if (accountIdIndex >= 0) cursor.getString(accountIdIndex) else null
+                        val rawCountryIso = if (countryIsoIndex >= 0) cursor.getString(countryIsoIndex) else null
+
+                        val matchedSim = simInfoProvider.resolveSimForCall(
+                            phoneAccountId = phoneAccountId,
+                            activeSims = activeSims,
+                            phoneAccountToSubMap = phoneAccountMap
+                        )
+                        val simSlot = matchedSim?.slotNumber
+                            ?: if (activeSims.size == 1) activeSims.first().slotNumber else null
+                        val userNumber = simInfoProvider.resolveUserNumber(simSlot, activeSims, settings)
+                        val isoHint = rawCountryIso?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: matchedSim?.countryIso
+                            ?: defaultIso
+                        val countryCode = CountryCodeResolver.resolve(number, isoHint)?.countryCode
+                            ?: CountryCodeResolver.resolveDefaultCountryCode(isoHint)
 
                         results.add(
                             CallLogCursorMapper.toDomain(
@@ -113,7 +140,10 @@ class AndroidCallLogReader @Inject constructor(
                                 systemCallType = systemType,
                                 callTimestamp = timestamp,
                                 durationSeconds = duration,
-                                createdAt = nowMillis
+                                createdAt = nowMillis,
+                                countryCode = countryCode,
+                                userNumber = userNumber,
+                                simSlot = simSlot
                             )
                         )
                     }
@@ -142,7 +172,9 @@ class AndroidCallLogReader @Inject constructor(
             AndroidCallLog.Calls.CACHED_NAME,
             AndroidCallLog.Calls.TYPE,
             AndroidCallLog.Calls.DATE,
-            AndroidCallLog.Calls.DURATION
+            AndroidCallLog.Calls.DURATION,
+            AndroidCallLog.Calls.PHONE_ACCOUNT_ID,
+            AndroidCallLog.Calls.COUNTRY_ISO
         )
     }
 }
@@ -160,7 +192,10 @@ object CallLogCursorMapper {
         callTimestamp: Long,
         durationSeconds: Long,
         createdAt: Long,
-        eventId: String = UUID.randomUUID().toString()
+        eventId: String = UUID.randomUUID().toString(),
+        countryCode: String? = null,
+        userNumber: String? = null,
+        simSlot: Int? = null
     ): CallLog {
         val (callType, callStatus) = mapSystemCallType(systemCallType)
         return CallLog(
@@ -173,7 +208,10 @@ object CallLogCursorMapper {
             callTimestamp = callTimestamp.coerceAtLeast(0L),
             durationSeconds = durationSeconds.coerceAtLeast(0L),
             recordingStatus = RecordingStatus.NONE,
-            createdAt = createdAt
+            createdAt = createdAt,
+            countryCode = countryCode?.trim()?.takeIf { it.isNotEmpty() },
+            userNumber = userNumber?.trim()?.takeIf { it.isNotEmpty() },
+            simSlot = simSlot
         )
     }
 

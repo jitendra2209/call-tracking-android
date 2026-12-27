@@ -271,6 +271,16 @@ fun CallDetailsContent(
                                 HorizontalDivider()
                                 DetailRow("Call Status", CallFormatters.callStatusLabel(call.callStatus))
                                 HorizontalDivider()
+                                DetailRow("User Number", call.userNumber ?: "Unavailable")
+                                call.simSlot?.let { slot ->
+                                    HorizontalDivider()
+                                    DetailRow("SIM", "SIM $slot")
+                                }
+                                call.countryCode?.let { code ->
+                                    HorizontalDivider()
+                                    DetailRow("Country Code", "+$code")
+                                }
+                                HorizontalDivider()
                                 DetailRow("Date & Time", CallFormatters.formatDateTime(call.callTimestamp))
                                 HorizontalDivider()
                                 DetailRow("Duration", CallFormatters.formatDuration(call.durationSeconds))

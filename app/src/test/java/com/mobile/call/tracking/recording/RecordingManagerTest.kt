@@ -9,6 +9,7 @@ import com.mobile.call.tracking.domain.model.Recording
 import com.mobile.call.tracking.domain.model.RecordingMode
 import com.mobile.call.tracking.domain.model.RecordingSource
 import com.mobile.call.tracking.domain.model.RecordingStatus
+import com.mobile.call.tracking.domain.model.SimSelection
 import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.domain.repository.CallLogRepository
 import com.mobile.call.tracking.domain.repository.RecordingRepository
@@ -304,6 +305,8 @@ class RecordingManagerTest {
         }
         override suspend fun updateAutoTrackingEnabled(enabled: Boolean) = Unit
         override suspend fun updateLocationTrackingEnabled(enabled: Boolean) = Unit
+        override suspend fun updateSimSelection(selectedSim: SimSelection, prompted: Boolean) = Unit
+        override suspend fun updateSimCustomNumbers(sim1Number: String?, sim2Number: String?) = Unit
     }
 
     private class FakeCallSyncScheduler : CallSyncScheduler {

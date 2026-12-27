@@ -6,6 +6,7 @@ import com.mobile.call.tracking.data.local.mapper.toDomain
 import com.mobile.call.tracking.data.local.mapper.toEntity
 import com.mobile.call.tracking.domain.model.AppSettings
 import com.mobile.call.tracking.domain.model.RecordingMode
+import com.mobile.call.tracking.domain.model.SimSelection
 import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
@@ -55,4 +56,26 @@ class AppSettingsRepositoryImpl @Inject constructor(
         val current = appSettingsDao.getSettings()?.toDomain() ?: AppSettings()
         appSettingsDao.upsertSettings(current.copy(locationTrackingEnabled = enabled).toEntity())
     }
+
+    override suspend fun updateSimSelection(selectedSim: SimSelection, prompted: Boolean) =
+        withContext(ioDispatcher) {
+            val current = appSettingsDao.getSettings()?.toDomain() ?: AppSettings()
+            appSettingsDao.upsertSettings(
+                current.copy(
+                    selectedSim = selectedSim,
+                    simSelectionPrompted = prompted
+                ).toEntity()
+            )
+        }
+
+    override suspend fun updateSimCustomNumbers(sim1Number: String?, sim2Number: String?) =
+        withContext(ioDispatcher) {
+            val current = appSettingsDao.getSettings()?.toDomain() ?: AppSettings()
+            appSettingsDao.upsertSettings(
+                current.copy(
+                    sim1CustomNumber = sim1Number?.trim()?.takeIf { it.isNotEmpty() },
+                    sim2CustomNumber = sim2Number?.trim()?.takeIf { it.isNotEmpty() }
+                ).toEntity()
+            )
+        }
 }

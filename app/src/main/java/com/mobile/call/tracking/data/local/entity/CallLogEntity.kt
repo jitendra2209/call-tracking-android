@@ -83,5 +83,14 @@ data class CallLogEntity(
     val recordingAvailable: Boolean = false,
 
     @ColumnInfo(name = "recording_reference")
-    val recordingReference: String? = null
+    val recordingReference: String? = null,
+
+    @ColumnInfo(name = "country_code")
+    val countryCode: String? = null,
+
+    @ColumnInfo(name = "user_number")
+    val userNumber: String? = null,
+
+    @ColumnInfo(name = "sim_slot")
+    val simSlot: Int? = null
 )

@@ -111,7 +111,8 @@ class RecordingManager @Inject constructor(
             phoneNumber = targetCall.phoneNumber,
             timestampMillis = targetCall.callTimestamp,
             mimeType = recording.mimeType,
-            filePath = recording.filePath
+            filePath = recording.filePath,
+            countryCode = targetCall.countryCode
         )
 
         recordingRepository.updateRecording(
@@ -178,7 +179,8 @@ class RecordingManager @Inject constructor(
             phoneNumber = parentCall.phoneNumber,
             timestampMillis = parentCall.callTimestamp,
             mimeType = recording.mimeType,
-            filePath = recording.filePath
+            filePath = recording.filePath,
+            countryCode = parentCall.countryCode
         )
         val normalizedRecording = recording.copy(recordingFileName = fileName)
         recordingRepository.saveRecording(normalizedRecording)

@@ -35,15 +35,16 @@ class RecordingFileNamingAndUploadValidatorTest {
             mimeType = "audio/mp4",
             zoneId = ZoneOffset.UTC
         )
-        assertEquals("9876543210_20261219_103025.m4a", m4aName)
+        assertEquals("919876543210_20261219_103025.m4a", m4aName)
 
-        val wavName = RecordingFileNaming.generateFileName(
+        val localWithCountryCode = RecordingFileNaming.generateFileName(
             phoneNumber = "9876543210",
             timestampMillis = timestampMillis,
             mimeType = "audio/wav",
-            zoneId = ZoneOffset.UTC
+            zoneId = ZoneOffset.UTC,
+            countryCode = "91"
         )
-        assertEquals("9876543210_20261219_103025.wav", wavName)
+        assertEquals("919876543210_20261219_103025.wav", localWithCountryCode)
 
         val unknownWithSuffix = RecordingFileNaming.generateFileName(
             phoneNumber = null,
@@ -53,6 +54,29 @@ class RecordingFileNamingAndUploadValidatorTest {
             zoneId = ZoneOffset.UTC
         )
         assertEquals("unknown_20261219_103025_rec1.m4a", unknownWithSuffix)
+    }
+
+    @Test
+    fun countryCodeResolverHandlesInternationalTrunkAndLocalFormats() {
+        val plus91 = CountryCodeResolver.resolve("+91 98765-43210", "IN")!!
+        assertEquals("91", plus91.countryCode)
+        assertEquals("919876543210", plus91.internationalDigits)
+
+        val localIndia = CountryCodeResolver.resolve("9876543210", "IN")!!
+        assertEquals("91", localIndia.countryCode)
+        assertEquals("919876543210", localIndia.internationalDigits)
+
+        val trunkZero = CountryCodeResolver.resolve("09876543210", "IN")!!
+        assertEquals("91", trunkZero.countryCode)
+        assertEquals("919876543210", trunkZero.internationalDigits)
+
+        val alreadyPrefixed = CountryCodeResolver.resolve("919876543210", "IN")!!
+        assertEquals("91", alreadyPrefixed.countryCode)
+        assertEquals("919876543210", alreadyPrefixed.internationalDigits)
+
+        val usNumber = CountryCodeResolver.resolve("+1 (415) 555-1234", "IN")!!
+        assertEquals("1", usNumber.countryCode)
+        assertEquals("14155551234", usNumber.internationalDigits)
     }
 
     @Test

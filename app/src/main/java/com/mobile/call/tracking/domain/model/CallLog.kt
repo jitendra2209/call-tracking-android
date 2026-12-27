@@ -25,5 +25,8 @@ data class CallLog(
     val locationName: String? = null,
     val locationCapturedAt: Long? = null,
     val recordingAvailable: Boolean = false,
-    val recordingReference: String? = null
+    val recordingReference: String? = null,
+    val countryCode: String? = null,
+    val userNumber: String? = null,
+    val simSlot: Int? = null
 )
