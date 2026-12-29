@@ -3,6 +3,8 @@ package com.mobile.call.tracking.data.di
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.mobile.call.tracking.data.remote.api.CallWebhookApi
+import com.mobile.call.tracking.data.remote.api.EndpointReachabilityChecker
+import com.mobile.call.tracking.data.remote.api.OkHttpEndpointReachabilityChecker
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -54,4 +56,10 @@ object NetworkModule {
     @Singleton
     fun provideCallWebhookApi(retrofit: Retrofit): CallWebhookApi =
         retrofit.create(CallWebhookApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideEndpointReachabilityChecker(
+        impl: OkHttpEndpointReachabilityChecker
+    ): EndpointReachabilityChecker = impl
 }

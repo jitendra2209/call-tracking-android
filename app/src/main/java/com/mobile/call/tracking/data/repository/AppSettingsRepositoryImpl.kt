@@ -4,6 +4,7 @@ import com.mobile.call.tracking.core.di.IoDispatcher
 import com.mobile.call.tracking.data.local.dao.AppSettingsDao
 import com.mobile.call.tracking.data.local.mapper.toDomain
 import com.mobile.call.tracking.data.local.mapper.toEntity
+import com.mobile.call.tracking.data.remote.api.WebhookEndpointConfig
 import com.mobile.call.tracking.domain.model.AppSettings
 import com.mobile.call.tracking.domain.model.RecordingMode
 import com.mobile.call.tracking.domain.model.SimSelection
@@ -78,4 +79,25 @@ class AppSettingsRepositoryImpl @Inject constructor(
                 ).toEntity()
             )
         }
+
+    override suspend fun updateApiEndpoint(
+        baseUrl: String,
+        webhookEndpoint: String,
+        audioUploadEndpoint: String
+    ) = withContext(ioDispatcher) {
+        val current = appSettingsDao.getSettings()?.toDomain() ?: AppSettings()
+        appSettingsDao.upsertSettings(
+            current.copy(
+                apiBaseUrl = WebhookEndpointConfig.normalizeBaseUrl(baseUrl),
+                apiEndpoint = WebhookEndpointConfig.normalizeEndpoint(
+                    webhookEndpoint,
+                    WebhookEndpointConfig.DEFAULT_WEBHOOK_ENDPOINT
+                ),
+                audioUploadEndpoint = WebhookEndpointConfig.normalizeEndpoint(
+                    audioUploadEndpoint,
+                    WebhookEndpointConfig.DEFAULT_AUDIO_UPLOAD_ENDPOINT
+                )
+            ).toEntity()
+        )
+    }
 }

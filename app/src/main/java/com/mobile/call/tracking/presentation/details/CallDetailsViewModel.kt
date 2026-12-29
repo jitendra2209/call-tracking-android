@@ -45,7 +45,8 @@ data class CallDetailsUiState(
     val isScanningOrImporting: Boolean = false,
     val isDeleting: Boolean = false,
     val isRetryingSync: Boolean = false,
-    val actionMessage: String? = null
+    val actionMessage: String? = null,
+    val errorSnackbarMessage: String? = null
 )
 
 @HiltViewModel
@@ -66,6 +67,7 @@ class CallDetailsViewModel @Inject constructor(
     private val isDeleting = MutableStateFlow(false)
     private val isRetryingSync = MutableStateFlow(false)
     private val actionMessage = MutableStateFlow<String?>(null)
+    private val errorSnackbarMessage = MutableStateFlow<String?>(null)
 
     private val capabilityFlow = flow {
         emit(recordingManager.getCapability())
@@ -86,9 +88,10 @@ class CallDetailsViewModel @Inject constructor(
         isScanningOrImporting,
         isDeleting,
         isRetryingSync,
-        actionMessage
-    ) { busy, deleting, retrying, message ->
-        OperationFlags(busy, deleting, retrying, message)
+        actionMessage,
+        errorSnackbarMessage
+    ) { busy, deleting, retrying, message, errorMessage ->
+        OperationFlags(busy, deleting, retrying, message, errorMessage)
     }
 
     val uiState: StateFlow<CallDetailsUiState> = combine(
@@ -107,7 +110,8 @@ class CallDetailsViewModel @Inject constructor(
             isScanningOrImporting = flags.busy,
             isDeleting = flags.deleting,
             isRetryingSync = flags.retryingSync,
-            actionMessage = flags.message
+            actionMessage = flags.message,
+            errorSnackbarMessage = flags.errorMessage
         )
     }.stateIn(
         scope = viewModelScope,
@@ -172,13 +176,27 @@ class CallDetailsViewModel @Inject constructor(
         viewModelScope.launch {
             isRetryingSync.value = true
             actionMessage.value = null
+            errorSnackbarMessage.value = null
             try {
                 val result = callSyncRepository.retryCallSync(eventId)
                 actionMessage.value = result.summaryMessage
+                if ((result.metadataFailed + result.recordingsFailed) > 0) {
+                    val detail = result.lastErrorMessage?.takeIf { it.isNotBlank() }
+                        ?: result.summaryMessage
+                    errorSnackbarMessage.value = "Sync failed: $detail"
+                }
+            } catch (e: Exception) {
+                val message = e.message ?: "Unexpected error during sync."
+                actionMessage.value = message
+                errorSnackbarMessage.value = "Sync failed: $message"
             } finally {
                 isRetryingSync.value = false
             }
         }
+    }
+
+    fun consumeErrorSnackbar() {
+        errorSnackbarMessage.value = null
     }
 
     fun togglePlayPause(item: RecordingItemUi) {
@@ -221,7 +239,8 @@ class CallDetailsViewModel @Inject constructor(
         val busy: Boolean,
         val deleting: Boolean,
         val retryingSync: Boolean,
-        val message: String?
+        val message: String?,
+        val errorMessage: String?
     )
 
     companion object {

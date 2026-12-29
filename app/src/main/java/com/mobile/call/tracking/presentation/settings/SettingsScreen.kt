@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -36,6 +37,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -54,6 +56,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mobile.call.tracking.data.remote.api.WebhookEndpointConfig
 import com.mobile.call.tracking.domain.model.SimSelection
 import com.mobile.call.tracking.presentation.components.CallFormatters
 import com.mobile.call.tracking.presentation.components.TwoTabCallPickerDialog
@@ -90,6 +93,8 @@ fun SettingsScreen(
         onToggleAutoTracking = viewModel::setAutoTrackingEnabled,
         onSelectSim = viewModel::setSimSelection,
         onSaveSimNumbers = viewModel::saveSimCustomNumbers,
+        onSaveApiConfig = viewModel::saveApiConfig,
+        onResetApiConfig = viewModel::resetApiConfig,
         onTogglePlayPause = viewModel::togglePlayPause,
         onSeekTo = viewModel::seekTo,
         onLinkUnassignedRecording = { pendingAssignRecordingId = it },
@@ -105,6 +110,8 @@ fun SettingsContent(
     onToggleAutoTracking: (Boolean) -> Unit,
     onSelectSim: (SimSelection) -> Unit,
     onSaveSimNumbers: (String?, String?) -> Unit,
+    onSaveApiConfig: (String, String, String) -> Boolean,
+    onResetApiConfig: () -> Unit,
     onTogglePlayPause: (UnassignedRecordingUi) -> Unit,
     onSeekTo: (Long) -> Unit,
     onLinkUnassignedRecording: (String) -> Unit,
@@ -179,6 +186,17 @@ fun SettingsContent(
                         )
                     }
                 }
+            }
+
+            item {
+                ApiSettingsCard(
+                    savedBaseUrl = uiState.appSettings.apiBaseUrl,
+                    savedEndpoint = uiState.appSettings.apiEndpoint,
+                    savedAudioUploadEndpoint = uiState.appSettings.audioUploadEndpoint,
+                    statusMessage = uiState.recordingStatusMessage,
+                    onSaveApiConfig = onSaveApiConfig,
+                    onResetApiConfig = onResetApiConfig
+                )
             }
 
             if (uiState.activeSims.isNotEmpty() || uiState.trackingStatus.hasPhoneStatePermission) {
@@ -492,6 +510,178 @@ private fun SimRadioRow(
     }
 }
 
+@Composable
+private fun ApiSettingsCard(
+    savedBaseUrl: String,
+    savedEndpoint: String,
+    savedAudioUploadEndpoint: String,
+    statusMessage: String?,
+    onSaveApiConfig: (String, String, String) -> Boolean,
+    onResetApiConfig: () -> Unit
+) {
+    var isEditing by remember { mutableStateOf(false) }
+    var baseUrlInput by remember(savedBaseUrl) { mutableStateOf(savedBaseUrl) }
+    var endpointInput by remember(savedEndpoint) { mutableStateOf(savedEndpoint) }
+    var audioEndpointInput by remember(savedAudioUploadEndpoint) {
+        mutableStateOf(savedAudioUploadEndpoint)
+    }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val previewWebhookUrl = WebhookEndpointConfig.buildWebhookUrl(baseUrlInput, endpointInput)
+    val previewAudioUrl = WebhookEndpointConfig.buildAudioUploadUrl(baseUrlInput, audioEndpointInput)
+
+    SettingsCard(title = "API Configuration") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Configure backend server URL used for call and audio sync.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            if (!isEditing) {
+                TextButton(
+                    onClick = {
+                        validationError = null
+                        isEditing = true
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Edit API URL",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Edit")
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = baseUrlInput,
+            onValueChange = {
+                baseUrlInput = it
+                validationError = null
+            },
+            label = { Text("Base URL") },
+            enabled = isEditing,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = endpointInput,
+            onValueChange = {
+                endpointInput = it
+                validationError = null
+            },
+            label = { Text("Webhook Endpoint URL") },
+            enabled = isEditing,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = audioEndpointInput,
+            onValueChange = {
+                audioEndpointInput = it
+                validationError = null
+            },
+            label = { Text("Audio Upload Endpoint URL") },
+            enabled = isEditing,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Text(
+            text = "Webhook API: $previewWebhookUrl\nAudio Upload API: $previewAudioUrl",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        validationError?.let { error ->
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        if (!statusMessage.isNullOrBlank() && validationError == null) {
+            Text(
+                text = statusMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        if (isEditing) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        baseUrlInput = savedBaseUrl
+                        endpointInput = savedEndpoint
+                        audioEndpointInput = savedAudioUploadEndpoint
+                        validationError = null
+                        isEditing = false
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Cancel")
+                }
+                FilledTonalButton(
+                    onClick = {
+                        if (onSaveApiConfig(baseUrlInput, endpointInput, audioEndpointInput)) {
+                            baseUrlInput = WebhookEndpointConfig.normalizeBaseUrl(baseUrlInput)
+                            endpointInput = WebhookEndpointConfig.normalizeEndpoint(
+                                endpointInput,
+                                WebhookEndpointConfig.DEFAULT_WEBHOOK_ENDPOINT
+                            )
+                            audioEndpointInput = WebhookEndpointConfig.normalizeEndpoint(
+                                audioEndpointInput,
+                                WebhookEndpointConfig.DEFAULT_AUDIO_UPLOAD_ENDPOINT
+                            )
+                            validationError = null
+                            isEditing = false
+                        } else {
+                            validationError = "Invalid URL. Use http:// or https:// base URL."
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Save")
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = {
+                        onResetApiConfig()
+                        baseUrlInput = WebhookEndpointConfig.DEFAULT_BASE_URL
+                        endpointInput = WebhookEndpointConfig.DEFAULT_WEBHOOK_ENDPOINT
+                        audioEndpointInput = WebhookEndpointConfig.DEFAULT_AUDIO_UPLOAD_ENDPOINT
+                        validationError = null
+                        isEditing = false
+                    }
+                ) {
+                    Text("Reset Default")
+                }
+            }
+        }
+    }
+}
+
 @Preview(showBackground = true)
 @Composable
 private fun SettingsPreview() {
@@ -501,6 +691,8 @@ private fun SettingsPreview() {
             onToggleAutoTracking = {},
             onSelectSim = {},
             onSaveSimNumbers = { _, _ -> },
+            onSaveApiConfig = { _, _, _ -> true },
+            onResetApiConfig = {},
             onTogglePlayPause = {},
             onSeekTo = {},
             onLinkUnassignedRecording = {},

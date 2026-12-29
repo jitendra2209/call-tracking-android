@@ -124,6 +124,25 @@ object DatabaseModule {
         }
     }
 
+    val MIGRATION_5_6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `app_settings` ADD COLUMN `api_base_url` TEXT NOT NULL DEFAULT 'https://roneglobal.in/r1demo'"
+            )
+            db.execSQL(
+                "ALTER TABLE `app_settings` ADD COLUMN `api_endpoint` TEXT NOT NULL DEFAULT '/salesmax-webhook.php'"
+            )
+        }
+    }
+
+    val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `app_settings` ADD COLUMN `audio_upload_endpoint` TEXT NOT NULL DEFAULT '/upload-audio.php'"
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideCallTrackerDatabase(
@@ -133,7 +152,14 @@ object DatabaseModule {
         CallTrackerDatabase::class.java,
         CallTrackerDatabase.DATABASE_NAME
     )
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        .addMigrations(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7
+        )
         .build()
 
     @Provides

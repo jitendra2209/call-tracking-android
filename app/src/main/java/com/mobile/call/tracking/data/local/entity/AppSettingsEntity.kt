@@ -3,6 +3,7 @@ package com.mobile.call.tracking.data.local.entity
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.mobile.call.tracking.data.remote.api.WebhookEndpointConfig
 
 /**
  * Local-only application preferences stored as a singleton row ([SINGLETON_ID]).
@@ -34,7 +35,16 @@ data class AppSettingsEntity(
     val sim1CustomNumber: String? = null,
 
     @ColumnInfo(name = "sim2_custom_number")
-    val sim2CustomNumber: String? = null
+    val sim2CustomNumber: String? = null,
+
+    @ColumnInfo(name = "api_base_url")
+    val apiBaseUrl: String = WebhookEndpointConfig.DEFAULT_BASE_URL,
+
+    @ColumnInfo(name = "api_endpoint")
+    val apiEndpoint: String = WebhookEndpointConfig.DEFAULT_WEBHOOK_ENDPOINT,
+
+    @ColumnInfo(name = "audio_upload_endpoint")
+    val audioUploadEndpoint: String = WebhookEndpointConfig.DEFAULT_AUDIO_UPLOAD_ENDPOINT
 ) {
     companion object {
         const val SINGLETON_ID = 1

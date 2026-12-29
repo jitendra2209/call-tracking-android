@@ -41,11 +41,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,6 +98,7 @@ fun CallDetailsScreen(
             )
         },
         onRetrySync = viewModel::retrySync,
+        onConsumeSyncError = viewModel::consumeErrorSnackbar,
         onTogglePlayPause = viewModel::togglePlayPause,
         onSeekTo = viewModel::seekTo,
         onDeleteRecording = viewModel::deleteRecording,
@@ -112,9 +117,17 @@ fun CallDetailsContent(
     onTogglePlayPause: (RecordingItemUi) -> Unit,
     onSeekTo: (Long) -> Unit,
     onDeleteRecording: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onConsumeSyncError: () -> Unit = {}
 ) {
     var pendingDeleteRecordingId by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.errorSnackbarMessage) {
+        val errorMessage = uiState.errorSnackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(errorMessage)
+        onConsumeSyncError()
+    }
 
     pendingDeleteRecordingId?.let { recordingId ->
         AlertDialog(
@@ -146,6 +159,15 @@ fun CallDetailsContent(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+        },
         topBar = {
             TopAppBar(
                 title = { Text(text = "Call Details") },

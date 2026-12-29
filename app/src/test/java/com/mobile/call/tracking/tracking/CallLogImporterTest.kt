@@ -366,6 +366,11 @@ class CallLogImporterTest {
                 sim2CustomNumber = sim2Number
             )
         }
+        override suspend fun updateApiEndpoint(
+            baseUrl: String,
+            webhookEndpoint: String,
+            audioUploadEndpoint: String
+        ) = Unit
     }
 
     private class FakeSimInfoProvider(

@@ -8,6 +8,7 @@ import com.mobile.call.tracking.data.local.entity.CallLogEntity
 import com.mobile.call.tracking.data.local.entity.CallLogWithRecordings
 import com.mobile.call.tracking.data.local.entity.RecordingEntity
 import com.mobile.call.tracking.data.remote.api.CallWebhookApi
+import com.mobile.call.tracking.data.remote.api.WebhookEndpointConfig
 import com.mobile.call.tracking.data.remote.dto.WebhookRequestMapper
 import com.mobile.call.tracking.data.repository.CallSyncRepositoryImpl
 import com.mobile.call.tracking.domain.model.AppSettings
@@ -163,6 +164,7 @@ class WebhookDtoAndCallSyncRepositoryTest {
         assertEquals(1, result.metadataSynced)
         assertEquals(1, result.metadataFailed)
         assertEquals(1, result.retryableFailures)
+        assertEquals("Database failure", result.lastErrorMessage)
         assertEquals(1, clock.recordedTimestamps.size)
 
         val call1 = callDao.getByEventId("evt-1")!!
@@ -559,6 +561,66 @@ class WebhookDtoAndCallSyncRepositoryTest {
         assertEquals("+919111111111", reqBody.get("user_number").asString)
     }
 
+    @Test
+    fun syncUsesUpdatedCustomBaseUrlAndEndpointForSubsequentRequests() = runTest(dispatcher) {
+        val m4aFile = createValidM4aFile("custom_url.m4a")
+        val callDao = FakeCallLogDao(
+            listOf(
+                sampleCallEntity(
+                    eventId = "evt-custom-url",
+                    recordingStatus = RecordingStatus.IMPORTED,
+                    recordingAvailable = true
+                )
+            )
+        )
+        val recordingDao = FakeRecordingDao(
+            listOf(sampleRecordingEntity("rec-custom", "evt-custom-url", m4aFile))
+        )
+        val repo = createRepository(
+            callLogDao = callDao,
+            recordingDao = recordingDao,
+            recordingUploadEnabled = true,
+            apiBaseUrl = server.url("/prod-api").toString().trimEnd('/'),
+            apiEndpoint = "/custom-webhook.php",
+            audioUploadEndpoint = "/custom-audio.php"
+        )
+
+        assertTrue(
+            WebhookEndpointConfig.isValidConfig(
+                "https://roneglobal.in/r1demo",
+                "/salesmax-webhook.php",
+                "/upload-audio.php"
+            )
+        )
+        assertFalse(
+            WebhookEndpointConfig.isValidConfig(
+                "ftp://bad-host",
+                "/salesmax-webhook.php",
+                "/upload-audio.php"
+            )
+        )
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status":"success","message":"Uploaded","data":[]}""")
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"success":true,"event_id":"evt-custom-url","call_saved":true,"message":"OK"}""")
+        )
+
+        val result = repo.syncAllPending()
+        assertEquals(1, result.recordingsSynced)
+        assertEquals(1, result.metadataSynced)
+
+        val uploadReq = server.takeRequest()
+        assertEquals("/prod-api/custom-audio.php", uploadReq.path)
+        val webhookReq = server.takeRequest()
+        assertEquals("/prod-api/custom-webhook.php", webhookReq.path)
+    }
+
     private fun createRepository(
         callLogDao: CallLogDao,
         recordingDao: RecordingDao,
@@ -566,6 +628,9 @@ class WebhookDtoAndCallSyncRepositoryTest {
         clock: FakeWebhookSyncRecorder = FakeWebhookSyncRecorder(),
         selectedSim: SimSelection = SimSelection.BOTH,
         simInfoProvider: SimInfoProvider = FakeSimInfoProvider(),
+        apiBaseUrl: String = server.url("/r1demo").toString().trimEnd('/'),
+        apiEndpoint: String = WebhookEndpointConfig.DEFAULT_WEBHOOK_ENDPOINT,
+        audioUploadEndpoint: String = WebhookEndpointConfig.DEFAULT_AUDIO_UPLOAD_ENDPOINT,
         audioUploadPreparer: AudioUploadPreparer = AudioUploadPreparer { sourceFile, canonicalMimeType ->
             PreparedUploadAudio(
                 file = sourceFile,
@@ -577,7 +642,13 @@ class WebhookDtoAndCallSyncRepositoryTest {
         return CallSyncRepositoryImpl(
             callLogDao = callLogDao,
             recordingDao = recordingDao,
-            appSettingsRepository = FakeAppSettingsRepository(recordingUploadEnabled, selectedSim),
+            appSettingsRepository = FakeAppSettingsRepository(
+                uploadEnabled = recordingUploadEnabled,
+                selectedSim = selectedSim,
+                apiBaseUrl = apiBaseUrl,
+                apiEndpoint = apiEndpoint,
+                audioUploadEndpoint = audioUploadEndpoint
+            ),
             webhookApi = api,
             uploadValidator = RecordingUploadValidator(dispatcher),
             audioUploadPreparer = audioUploadPreparer,
@@ -665,12 +736,18 @@ class WebhookDtoAndCallSyncRepositoryTest {
 
     private class FakeAppSettingsRepository(
         uploadEnabled: Boolean,
-        selectedSim: SimSelection = SimSelection.BOTH
+        selectedSim: SimSelection = SimSelection.BOTH,
+        apiBaseUrl: String = WebhookEndpointConfig.DEFAULT_BASE_URL,
+        apiEndpoint: String = WebhookEndpointConfig.DEFAULT_WEBHOOK_ENDPOINT,
+        audioUploadEndpoint: String = WebhookEndpointConfig.DEFAULT_AUDIO_UPLOAD_ENDPOINT
     ) : AppSettingsRepository {
         private val flow = MutableStateFlow(
             AppSettings(
                 recordingUploadEnabled = uploadEnabled,
-                selectedSim = selectedSim
+                selectedSim = selectedSim,
+                apiBaseUrl = apiBaseUrl,
+                apiEndpoint = apiEndpoint,
+                audioUploadEndpoint = audioUploadEndpoint
             )
         )
         override fun observeSettings(): Flow<AppSettings> = flow
@@ -686,6 +763,23 @@ class WebhookDtoAndCallSyncRepositoryTest {
         override suspend fun updateLocationTrackingEnabled(enabled: Boolean) = Unit
         override suspend fun updateSimSelection(selectedSim: SimSelection, prompted: Boolean) = Unit
         override suspend fun updateSimCustomNumbers(sim1Number: String?, sim2Number: String?) = Unit
+        override suspend fun updateApiEndpoint(
+            baseUrl: String,
+            webhookEndpoint: String,
+            audioUploadEndpoint: String
+        ) {
+            flow.value = flow.value.copy(
+                apiBaseUrl = WebhookEndpointConfig.normalizeBaseUrl(baseUrl),
+                apiEndpoint = WebhookEndpointConfig.normalizeEndpoint(
+                    webhookEndpoint,
+                    WebhookEndpointConfig.DEFAULT_WEBHOOK_ENDPOINT
+                ),
+                audioUploadEndpoint = WebhookEndpointConfig.normalizeEndpoint(
+                    audioUploadEndpoint,
+                    WebhookEndpointConfig.DEFAULT_AUDIO_UPLOAD_ENDPOINT
+                )
+            )
+        }
     }
 
     private class FakeSimInfoProvider(

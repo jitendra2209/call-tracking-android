@@ -27,4 +27,10 @@ interface AppSettingsRepository {
     suspend fun updateSimSelection(selectedSim: SimSelection, prompted: Boolean = true)
 
     suspend fun updateSimCustomNumbers(sim1Number: String?, sim2Number: String?)
+
+    suspend fun updateApiEndpoint(
+        baseUrl: String,
+        webhookEndpoint: String,
+        audioUploadEndpoint: String
+    )
 }

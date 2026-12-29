@@ -120,7 +120,10 @@ fun AppSettingsEntity.toDomain(): AppSettings = AppSettings(
     selectedSim = SimSelection.fromStorageValue(selectedSim),
     simSelectionPrompted = simSelectionPrompted,
     sim1CustomNumber = sim1CustomNumber,
-    sim2CustomNumber = sim2CustomNumber
+    sim2CustomNumber = sim2CustomNumber,
+    apiBaseUrl = apiBaseUrl,
+    apiEndpoint = apiEndpoint,
+    audioUploadEndpoint = audioUploadEndpoint
 )
 
 fun AppSettings.toEntity(): AppSettingsEntity = AppSettingsEntity(
@@ -132,5 +135,8 @@ fun AppSettings.toEntity(): AppSettingsEntity = AppSettingsEntity(
     selectedSim = selectedSim.name,
     simSelectionPrompted = simSelectionPrompted,
     sim1CustomNumber = sim1CustomNumber,
-    sim2CustomNumber = sim2CustomNumber
+    sim2CustomNumber = sim2CustomNumber,
+    apiBaseUrl = apiBaseUrl,
+    apiEndpoint = apiEndpoint,
+    audioUploadEndpoint = audioUploadEndpoint
 )

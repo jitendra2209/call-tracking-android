@@ -307,6 +307,11 @@ class RecordingManagerTest {
         override suspend fun updateLocationTrackingEnabled(enabled: Boolean) = Unit
         override suspend fun updateSimSelection(selectedSim: SimSelection, prompted: Boolean) = Unit
         override suspend fun updateSimCustomNumbers(sim1Number: String?, sim2Number: String?) = Unit
+        override suspend fun updateApiEndpoint(
+            baseUrl: String,
+            webhookEndpoint: String,
+            audioUploadEndpoint: String
+        ) = Unit
     }
 
     private class FakeCallSyncScheduler : CallSyncScheduler {

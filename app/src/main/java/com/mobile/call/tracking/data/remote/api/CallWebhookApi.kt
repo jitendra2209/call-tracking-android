@@ -11,6 +11,7 @@ import retrofit2.http.Headers
 import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.Part
+import retrofit2.http.Url
 
 interface CallWebhookApi {
 
@@ -18,15 +19,17 @@ interface CallWebhookApi {
         "Content-Type: application/json",
         "Accept: application/json"
     )
-    @POST("r1demo/salesmax-webhook.php")
+    @POST
     suspend fun sendCallEvent(
+        @Url url: String,
         @Body request: CallWebhookRequestDto
     ): Response<CallWebhookResponseDto>
 
     @Multipart
     @Headers("Accept: application/json")
-    @POST("r1demo/upload-audio.php")
+    @POST
     suspend fun uploadAudio(
+        @Url url: String,
         @Part("ref_name") refName: RequestBody,
         @Part audio: MultipartBody.Part
     ): Response<AudioUploadResponseDto>

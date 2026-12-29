@@ -19,7 +19,7 @@ import com.mobile.call.tracking.data.local.entity.RecordingEntity
         RecordingEntity::class,
         AppSettingsEntity::class
     ],
-    version = 5,
+    version = 7,
     exportSchema = true
 )
 abstract class CallTrackerDatabase : RoomDatabase() {

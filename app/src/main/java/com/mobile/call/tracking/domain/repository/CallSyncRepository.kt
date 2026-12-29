@@ -19,7 +19,8 @@ data class SyncBatchResult(
     val recordingsFailed: Int = 0,
     val recordingsSkippedConsent: Int = 0,
     val retryableFailures: Int = 0,
-    val summaryMessage: String
+    val summaryMessage: String,
+    val lastErrorMessage: String? = null
 )
 
 /**

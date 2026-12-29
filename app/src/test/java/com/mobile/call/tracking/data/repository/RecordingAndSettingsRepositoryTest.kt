@@ -61,11 +61,15 @@ class RecordingAndSettingsRepositoryTest {
 
         repository.updateAutoTrackingEnabled(false)
         repository.updateRecordingMode(RecordingMode.OFF)
+        repository.updateApiEndpoint("https://example.com/v2/", "custom-hook.php", "custom-audio.php")
 
         val updated = repository.getSettings()
         assertFalse(updated.autoTrackingEnabled)
         assertEquals(RecordingMode.OFF, updated.recordingMode)
         assertTrue(updated.recordingUploadEnabled)
+        assertEquals("https://example.com/v2", updated.apiBaseUrl)
+        assertEquals("/custom-hook.php", updated.apiEndpoint)
+        assertEquals("/custom-audio.php", updated.audioUploadEndpoint)
     }
 
     private class FakeRecordingDao : RecordingDao {

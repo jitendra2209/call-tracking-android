@@ -39,12 +39,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -105,7 +109,10 @@ fun DashboardScreen(
         uiState = uiState,
         syncUiState = syncState,
         onRefreshCalls = viewModel::refreshCallHistory,
+        onConsumeRefreshMessage = viewModel::consumeRefreshSnackbar,
         onSyncNow = syncViewModel::syncNow,
+        onConsumeSyncError = syncViewModel::consumeErrorSnackbar,
+        onConsumeSyncInfo = syncViewModel::consumeInfoSnackbar,
         onDateRangeSelected = viewModel::setDateRangeFilter,
         onOpenAppSettings = {
             val intent = Intent(
@@ -131,9 +138,35 @@ fun DashboardContent(
     onOpenAppSettings: () -> Unit,
     onCallClick: (String) -> Unit,
     onSeeAllHistoryClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onConsumeSyncError: () -> Unit = {},
+    onConsumeSyncInfo: () -> Unit = {},
+    onConsumeRefreshMessage: () -> Unit = {}
 ) {
     var showDatePicker by remember { mutableStateOf(false) }
+    var isErrorSnackbar by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(syncUiState.errorSnackbarMessage) {
+        val errorMessage = syncUiState.errorSnackbarMessage ?: return@LaunchedEffect
+        isErrorSnackbar = true
+        snackbarHostState.showSnackbar(errorMessage)
+        onConsumeSyncError()
+    }
+
+    LaunchedEffect(syncUiState.infoSnackbarMessage) {
+        val infoMessage = syncUiState.infoSnackbarMessage ?: return@LaunchedEffect
+        isErrorSnackbar = false
+        snackbarHostState.showSnackbar(infoMessage)
+        onConsumeSyncInfo()
+    }
+
+    LaunchedEffect(uiState.refreshSnackbarMessage) {
+        val refreshMsg = uiState.refreshSnackbarMessage ?: return@LaunchedEffect
+        isErrorSnackbar = refreshMsg.startsWith("Refresh failed", ignoreCase = true)
+        snackbarHostState.showSnackbar(refreshMsg)
+        onConsumeRefreshMessage()
+    }
 
     if (showDatePicker) {
         DateRangePickerModal(
@@ -149,6 +182,23 @@ fun DashboardContent(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = if (isErrorSnackbar) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.inverseSurface
+                    },
+                    contentColor = if (isErrorSnackbar) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.inverseOnSurface
+                    }
+                )
+            }
+        },
         topBar = {
             TopAppBar(
                 title = {

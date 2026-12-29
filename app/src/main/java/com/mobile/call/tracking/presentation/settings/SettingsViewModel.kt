@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mobile.call.tracking.core.di.IoDispatcher
+import com.mobile.call.tracking.data.remote.api.WebhookEndpointConfig
 import com.mobile.call.tracking.domain.model.AppSettings
 import com.mobile.call.tracking.domain.model.CallLog
 import com.mobile.call.tracking.domain.model.CallType
@@ -207,6 +208,37 @@ class SettingsViewModel @Inject constructor(
             appSettingsRepository.updateSimCustomNumbers(sim1Number, sim2Number)
             recordingStatusMessage.value = "Updated user mobile number(s)."
             callTrackingManager.reconcileNow(reason = "user_number_updated")
+        }
+    }
+
+    fun saveApiConfig(
+        baseUrl: String,
+        webhookEndpoint: String,
+        audioUploadEndpoint: String
+    ): Boolean {
+        if (!WebhookEndpointConfig.isValidConfig(baseUrl, webhookEndpoint, audioUploadEndpoint)) {
+            recordingStatusMessage.value = "Enter a valid http:// or https:// base URL and endpoints."
+            return false
+        }
+        viewModelScope.launch {
+            appSettingsRepository.updateApiEndpoint(
+                baseUrl = baseUrl,
+                webhookEndpoint = webhookEndpoint,
+                audioUploadEndpoint = audioUploadEndpoint
+            )
+            recordingStatusMessage.value = "API configuration saved."
+        }
+        return true
+    }
+
+    fun resetApiConfig() {
+        viewModelScope.launch {
+            appSettingsRepository.updateApiEndpoint(
+                baseUrl = WebhookEndpointConfig.DEFAULT_BASE_URL,
+                webhookEndpoint = WebhookEndpointConfig.DEFAULT_WEBHOOK_ENDPOINT,
+                audioUploadEndpoint = WebhookEndpointConfig.DEFAULT_AUDIO_UPLOAD_ENDPOINT
+            )
+            recordingStatusMessage.value = "API configuration reset to default."
         }
     }
 

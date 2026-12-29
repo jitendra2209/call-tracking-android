@@ -75,7 +75,9 @@ class MigrationTest {
                 DatabaseModule.MIGRATION_1_2,
                 DatabaseModule.MIGRATION_2_3,
                 DatabaseModule.MIGRATION_3_4,
-                DatabaseModule.MIGRATION_4_5
+                DatabaseModule.MIGRATION_4_5,
+                DatabaseModule.MIGRATION_5_6,
+                DatabaseModule.MIGRATION_6_7
             )
             .allowMainThreadQueries()
             .build()
@@ -152,7 +154,9 @@ class MigrationTest {
                 DatabaseModule.MIGRATION_1_2,
                 DatabaseModule.MIGRATION_2_3,
                 DatabaseModule.MIGRATION_3_4,
-                DatabaseModule.MIGRATION_4_5
+                DatabaseModule.MIGRATION_4_5,
+                DatabaseModule.MIGRATION_5_6,
+                DatabaseModule.MIGRATION_6_7
             )
             .allowMainThreadQueries()
             .build()
@@ -178,7 +182,7 @@ class MigrationTest {
                 assertEquals(1, cursor.getInt(1))
                 assertEquals(1, cursor.getInt(2))
             }
-            assertFalse(migratedRoomDb.openHelper.writableDatabase.version < 5)
+            assertFalse(migratedRoomDb.openHelper.writableDatabase.version < 7)
         } finally {
             migratedRoomDb.close()
         }

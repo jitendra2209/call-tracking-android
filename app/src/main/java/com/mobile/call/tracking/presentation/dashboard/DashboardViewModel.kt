@@ -8,6 +8,7 @@ import com.mobile.call.tracking.domain.model.DateRangeFilter
 import com.mobile.call.tracking.domain.model.SimSelection
 import com.mobile.call.tracking.domain.repository.AppSettingsRepository
 import com.mobile.call.tracking.domain.repository.CallLogRepository
+import com.mobile.call.tracking.tracking.CallLogImportResult
 import com.mobile.call.tracking.tracking.CallTrackingManager
 import com.mobile.call.tracking.tracking.TrackingStatus
 import com.mobile.call.tracking.tracking.location.CallLocationProvider
@@ -25,7 +26,8 @@ data class DashboardUiState(
     val selectedDateRange: DateRangeFilter? = null,
     val trackingStatus: TrackingStatus = TrackingStatus(),
     val hasLocationPermission: Boolean = false,
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    val refreshSnackbarMessage: String? = null
 )
 
 @HiltViewModel
@@ -38,14 +40,22 @@ class DashboardViewModel @Inject constructor(
 
     private val locationPermissionState = MutableStateFlow(callLocationProvider.hasLocationPermission())
     private val selectedDateRangeState = MutableStateFlow<DateRangeFilter?>(null)
+    private val refreshSnackbarMessage = MutableStateFlow<String?>(null)
+
+    private val uiFlagsFlow = combine(
+        locationPermissionState,
+        selectedDateRangeState,
+        refreshSnackbarMessage
+    ) { hasLocation, dateRange, refreshMsg ->
+        Triple(hasLocation, dateRange, refreshMsg)
+    }
 
     val uiState: StateFlow<DashboardUiState> = combine(
         callLogRepository.observeAllCalls(),
         appSettingsRepository.observeSettings(),
         callTrackingManager.trackingStatus,
-        locationPermissionState,
-        selectedDateRangeState
-    ) { calls, settings, tracking, hasLocation, dateRange ->
+        uiFlagsFlow
+    ) { calls, settings, tracking, (hasLocation, dateRange, refreshMsg) ->
         val visibleCalls = if (settings.selectedSim != SimSelection.BOTH) {
             calls.filter { settings.selectedSim.matchesSimSlot(it.simSlot) }
         } else {
@@ -59,7 +69,8 @@ class DashboardViewModel @Inject constructor(
             selectedDateRange = dateRange,
             trackingStatus = tracking,
             hasLocationPermission = hasLocation,
-            isLoading = false
+            isLoading = false,
+            refreshSnackbarMessage = refreshMsg
         )
     }.stateIn(
         scope = viewModelScope,
@@ -76,8 +87,31 @@ class DashboardViewModel @Inject constructor(
 
     fun refreshCallHistory() {
         viewModelScope.launch {
-            callTrackingManager.reconcileNow(reason = "manual_refresh")
+            refreshSnackbarMessage.value = when (
+                val result = callTrackingManager.reconcileNow(reason = "manual_refresh")
+            ) {
+                is CallLogImportResult.Success -> when {
+                    result.importedCount > 0 && result.updatedCount > 0 ->
+                        "Refreshed: ${result.importedCount} new, ${result.updatedCount} updated."
+                    result.importedCount > 0 ->
+                        "Refreshed: ${result.importedCount} new call(s) found."
+                    result.updatedCount > 0 ->
+                        "Refreshed: ${result.updatedCount} call(s) updated."
+                    else ->
+                        "Refreshed: Up to date (${result.totalReadCount} checked)."
+                }
+
+                CallLogImportResult.PermissionDenied ->
+                    "Call log permission is required to refresh call history."
+
+                is CallLogImportResult.Error ->
+                    "Refresh failed: ${result.message}"
+            }
         }
+    }
+
+    fun consumeRefreshSnackbar() {
+        refreshSnackbarMessage.value = null
     }
 
     fun setDateRangeFilter(dateRange: DateRangeFilter?) {
